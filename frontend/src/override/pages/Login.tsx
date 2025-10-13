@@ -12,15 +12,33 @@ const Auth = () => {
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Mock authentication - in production, this would connect to backend
-    if (email && password) {
-      localStorage.setItem("isAuthenticated", "true");
+  
+    const endpoint = isLogin ? "login" : "signup";
+    const url = `${import.meta.env.VITE_API_URL}/auth/${endpoint}`;
+  
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+  
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.detail || "Something went wrong");
+      }
+  
+      const data = await response.json();
+      localStorage.setItem("token", data.access_token);
       toast.success(isLogin ? "Welcome back!" : "Account created successfully!");
       navigate("/dashboard");
+    } catch (err: any) {
+      toast.error(err.message);
     }
   };
+  
 
   return (
     <div className="min-h-screen flex items-center justify-center from-primary/5 via-background to-accent/5 p-4">
