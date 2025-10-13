@@ -9,7 +9,8 @@ import { useAuth, useChatSession, useConfig } from '@chainlit/react-client';
 import ChatSettingsModal from './components/ChatSettings';
 import { ThemeProvider } from './components/ThemeProvider';
 import { Loader } from '@/components/Loader';
-import { Toaster } from '@/components/ui/sonner';
+import { Toaster } from '@override/components/ui/toaster';
+import { Toaster as Sonner } from "@/components/ui/sonner";
 
 import { userEnvState } from 'state/user';
 
@@ -24,13 +25,15 @@ declare global {
   }
 }
 
+// debugger
+
+
 function App() {
   const { config } = useConfig();
 
   const { isAuthenticated, data, isReady } = useAuth();
   const userEnv = useRecoilValue(userEnvState);
   const { connect, chatProfile, setChatProfile } = useChatSession();
-
   const configLoaded = !!config;
 
   const chatProfileOk = configLoaded
@@ -78,7 +81,8 @@ function App() {
       storageKey="vite-ui-theme"
       defaultTheme={data?.default_theme}
     >
-      <Toaster richColors className="toast" position="top-right" />
+      <Toaster />
+      <Sonner />
 
       <ChatSettingsModal />
       <RouterProvider router={router} />

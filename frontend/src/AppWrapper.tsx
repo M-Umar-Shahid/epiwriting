@@ -45,10 +45,10 @@ export default function AppWrapper() {
   if (
     isReady &&
     !isAuthenticated &&
-    window.location.pathname !== getRouterBasename() + '/login' &&
-    window.location.pathname !== getRouterBasename() + '/login/callback'
+    window.location.pathname !== getRouterBasename() + '/auth' &&
+    window.location.pathname !== getRouterBasename() + '/auth/callback'
   ) {
-    window.location.href = getRouterBasename() + '/login';
+    window.location.href = getRouterBasename() + '/auth';
   }
   return <App />;
 }
