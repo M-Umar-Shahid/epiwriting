@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card"; 
 import { Badge } from "@/components/ui/badge";
 import { diseases } from "@/data/diseases";
 import { ArrowLeft, Check } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@override/components/ui/toaster";
 
 const Plans = () => {
   const { diseaseId } = useParams();
@@ -13,7 +13,7 @@ const Plans = () => {
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
 
   const disease = diseases.find((d) => d.id === Number(diseaseId));
-  console.log(diseaseId);
+
   if (!disease) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -21,13 +21,12 @@ const Plans = () => {
       </div>
     );
   }
-  debugger
+
   const handleProceedToPayment = () => {
     if (!selectedPlan) {
       toast.error("Please select a subscription plan");
       return;
     }
-    // Mock payment - in production, this would integrate with Stripe
     toast.success("Proceeding to payment...");
     setTimeout(() => {
       localStorage.setItem("subscription", JSON.stringify({ disease: disease.name, plan: selectedPlan }));
@@ -60,15 +59,17 @@ const Plans = () => {
             {disease.plans.map((plan) => {
               const isSelected = selectedPlan === plan.duration;
               const isBestValue = plan.duration === "Yearly";
-              const monthlyEquivalent = plan.duration === "Yearly" 
-                ? plan.price / 12 
-                : plan.duration === "6-Month" 
-                ? plan.price / 6 
-                : plan.price;
+              const monthlyEquivalent =
+                plan.duration === "Yearly"
+                  ? plan.price / 12
+                  : plan.duration === "6-Month"
+                  ? plan.price / 6
+                  : plan.price;
 
               return (
                 <Card
                   key={plan.duration}
+                  title={plan.duration}
                   className={`relative cursor-pointer transition-all duration-300 ${
                     isSelected
                       ? "ring-2 ring-primary shadow-lg scale-105"
@@ -81,67 +82,69 @@ const Plans = () => {
                       <Badge className="bg-accent text-accent-foreground">Best Value</Badge>
                     </div>
                   )}
-                  <CardHeader className="text-center">
-                    <CardTitle className="text-2xl">{plan.duration}</CardTitle>
+
+                  <div className="text-center p-6">
+                    <h3 className="text-2xl font-semibold">{plan.duration}</h3>
                     {plan.savings && (
                       <Badge variant="secondary" className="mt-2">
                         {plan.savings}
                       </Badge>
                     )}
-                  </CardHeader>
-                  <CardContent className="text-center space-y-4">
-                    <div>
-                      <div className="text-4xl font-bold text-primary">${monthlyEquivalent.toFixed(2)}</div>
-                      <div className="text-muted-foreground text-sm">per month</div>
+
+                    <div className="mt-6 space-y-3">
+                      <div>
+                        <div className="text-4xl font-bold text-primary">${monthlyEquivalent.toFixed(2)}</div>
+                        <div className="text-muted-foreground text-sm">per month</div>
+                      </div>
+                      {plan.duration !== "Monthly" && (
+                        <div className="text-sm text-muted-foreground">
+                          ${plan.price} billed{" "}
+                          {plan.duration === "Yearly" ? "annually" : "every 6 months"}
+                        </div>
+                      )}
+                      {isSelected && (
+                        <div className="flex items-center justify-center text-primary pt-2">
+                          <Check className="w-5 h-5 mr-2" />
+                          <span className="font-medium">Selected</span>
+                        </div>
+                      )}
                     </div>
-                    {plan.duration !== "Monthly" && (
-                      <div className="text-sm text-muted-foreground">
-                        ${plan.price} billed {plan.duration === "Yearly" ? "annually" : "every 6 months"}
-                      </div>
-                    )}
-                    {isSelected && (
-                      <div className="flex items-center justify-center text-primary pt-2">
-                        <Check className="w-5 h-5 mr-2" />
-                        <span className="font-medium">Selected</span>
-                      </div>
-                    )}
-                  </CardContent>
+                  </div>
                 </Card>
               );
             })}
           </div>
 
           {selectedPlan && (
-            <Card className="bg-primary/5 border-2 border-primary/20 animate-fade-in">
-              <CardHeader>
-                <CardTitle className="text-2xl">Order Summary</CardTitle>
-                <CardDescription>Review your subscription details</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="space-y-3">
-                  <div className="flex justify-between py-2">
-                    <span className="text-muted-foreground">Research Focus:</span>
-                    <span className="font-semibold">{disease.name}</span>
-                  </div>
-                  <div className="flex justify-between py-2">
-                    <span className="text-muted-foreground">Subscription Plan:</span>
-                    <span className="font-semibold">{selectedPlan}</span>
-                  </div>
-                  <div className="flex justify-between py-2">
-                    <span className="text-muted-foreground">Category:</span>
-                    <Badge variant="outline">{disease.category}</Badge>
-                  </div>
+            <Card className="bg-primary/5 border-2 border-primary/20 animate-fade-in p-6 space-y-6">
+              <h3 className="text-2xl font-semibold">Order Summary</h3>
+              <p className="text-sm text-muted-foreground">Review your subscription details</p>
+
+              <div className="space-y-3">
+                <div className="flex justify-between py-2">
+                  <span className="text-muted-foreground">Research Focus:</span>
+                  <span className="font-semibold">{disease.name}</span>
                 </div>
-                <div className="flex justify-between items-center text-xl font-bold pt-4 border-t-2">
-                  <span>Total Amount:</span>
-                  <span className="text-primary text-2xl">
-                    ${disease.plans.find((p) => p.duration === selectedPlan)?.price}
-                  </span>
+                <div className="flex justify-between py-2">
+                  <span className="text-muted-foreground">Subscription Plan:</span>
+                  <span className="font-semibold">{selectedPlan}</span>
                 </div>
-                <Button className="w-full" size="lg" onClick={handleProceedToPayment}>
-                  Proceed to Payment
-                </Button>
-              </CardContent>
+                <div className="flex justify-between py-2">
+                  <span className="text-muted-foreground">Category:</span>
+                  <Badge variant="outline">{disease.category}</Badge>
+                </div>
+              </div>
+
+              <div className="flex justify-between items-center text-xl font-bold pt-4 border-t-2">
+                <span>Total Amount:</span>
+                <span className="text-primary text-2xl">
+                  ${disease.plans.find((p) => p.duration === selectedPlan)?.price}
+                </span>
+              </div>
+
+              <Button className="w-full" size="lg" onClick={handleProceedToPayment}>
+                Proceed to Payment
+              </Button>
             </Card>
           )}
         </div>

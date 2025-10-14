@@ -1,7 +1,6 @@
 import getRouterBasename from '@/lib/router';
-import { toast } from "@override/hooks/useToast";
 
-import { ChainlitAPI, ClientError } from '@chainlit/react-client';
+import { ChainlitAPI } from '@chainlit/react-client';
 
 const devServer = 'http://localhost:8000' + getRouterBasename();
 const url = import.meta.env.DEV

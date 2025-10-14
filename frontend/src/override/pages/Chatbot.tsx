@@ -21,7 +21,7 @@ const Chatbot = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Initialize with welcome message
+    // Initialize with a welcome message
     setMessages([
       {
         role: "assistant",
@@ -53,6 +53,7 @@ const Chatbot = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5 flex flex-col">
+      {/* Header */}
       <header className="border-b bg-card/50 backdrop-blur-sm">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <Button variant="ghost" onClick={() => navigate("/dashboard")} size="sm">
@@ -69,6 +70,7 @@ const Chatbot = () => {
         </div>
       </header>
 
+      {/* Main Chat Area */}
       <main className="flex-1 container mx-auto px-4 py-6 flex flex-col max-w-4xl">
         <div className="flex-1 overflow-y-auto space-y-4 mb-4">
           {messages.map((message, index) => (
@@ -77,27 +79,26 @@ const Chatbot = () => {
               className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
             >
               <Card
-                className={`max-w-[80%] ${
+                className={`max-w-[80%] p-4 ${
                   message.role === "user"
                     ? "bg-primary text-primary-foreground"
                     : "bg-card"
                 }`}
               >
-                <div className="p-4">
-                  <p className="text-sm whitespace-pre-wrap">{message.content}</p>
-                </div>
+                <p className="text-sm whitespace-pre-wrap">{message.content}</p>
               </Card>
             </div>
           ))}
           <div ref={messagesEndRef} />
         </div>
 
+        {/* Input Section */}
         <div className="flex gap-2">
           <Input
             placeholder="Type your message..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyPress={(e) => e.key === "Enter" && handleSend()}
+            onKeyDown={(e) => e.key === "Enter" && handleSend()}
             className="flex-1"
           />
           <Button onClick={handleSend} size="icon">

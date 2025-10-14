@@ -1,24 +1,25 @@
-import { useToast } from "@override/hooks/useToast";
-import { Toast, ToastClose, ToastDescription, ToastProvider, ToastTitle, ToastViewport } from "@override/components/ui/toast";
+import { ToastContainer, toast, Slide } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
+import { useTheme } from "@override/hooks/useTheme";
 
-export function Toaster() {
-  const { toasts } = useToast();
+export const Toaster = () => {
+  const { theme = "system" } = useTheme?.() || {};
 
   return (
-    <ToastProvider>
-      {toasts.map(function ({ id, title, description, action, ...props }) {
-        return (
-          <Toast key={id} {...props}>
-            <div className="grid gap-1">
-              {title && <ToastTitle>{title}</ToastTitle>}
-              {description && <ToastDescription>{description}</ToastDescription>}
-            </div>
-            {action}
-            <ToastClose />
-          </Toast>
-        );
-      })}
-      <ToastViewport />
-    </ToastProvider>
+    <ToastContainer
+      position="bottom-right"
+      autoClose={4000}
+      hideProgressBar={false}
+      newestOnTop={false}
+      closeOnClick
+      draggable
+      pauseOnHover
+      transition={Slide}
+      theme={theme === "dark" ? "dark" : "light"}
+      className="toaster group"
+      toastClassName="group toast bg-background text-foreground border border-border shadow-lg rounded-lg px-4 py-3 flex items-start text-sm text-muted-foreground"
+    />
   );
-}
+};
+
+export { toast };

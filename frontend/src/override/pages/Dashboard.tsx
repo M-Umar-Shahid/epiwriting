@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card"; // simplified Card only
 import { Button } from "@/components/ui/button";
-import { diseases, Disease } from "@/data/diseases";
+import { diseases } from "@/data/diseases";
 import { Search, LogOut } from "lucide-react";
 
 const Dashboard = () => {
@@ -74,39 +74,42 @@ const Dashboard = () => {
           {filteredDiseases.map((disease) => (
             <Card
               key={disease.id}
-              className="hover:shadow-lg transition-all duration-300 hover:scale-105 cursor-pointer group"
+              className="hover:shadow-lg transition-all duration-300 hover:scale-105 cursor-pointer group p-6 space-y-4"
               onClick={() => navigate(`/plans/${disease.id}`)}
             >
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <CardTitle className="text-xl group-hover:text-primary transition-colors">
-                    {disease.name}
-                  </CardTitle>
-                  {disease.popular && (
-                    <Badge variant="secondary" className="ml-2">
-                      Popular
-                    </Badge>
-                  )}
-                </div>
-                <CardDescription>{disease.description}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="outline">{disease.category}</Badge>
-                    <div className="text-right">
-                      <div className="text-sm text-muted-foreground">Starting at</div>
-                      <div className="text-lg font-bold text-primary">
-                        ${(disease.plans.find(p => p.duration === "Yearly")!.price / 12).toFixed(2)}/mo
-                      </div>
-                      <div className="text-xs text-muted-foreground">billed yearly</div>
+              <div className="flex items-start justify-between">
+                <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
+                  {disease.name}
+                </h3>
+                {disease.popular && (
+                  <Badge variant="secondary" className="ml-2">
+                    Popular
+                  </Badge>
+                )}
+              </div>
+
+              <p className="text-sm text-muted-foreground">{disease.description}</p>
+
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <Badge variant="outline">{disease.category}</Badge>
+                  <div className="text-right">
+                    <div className="text-sm text-muted-foreground">Starting at</div>
+                    <div className="text-lg font-bold text-primary">
+                      ${(disease.plans.find(p => p.duration === "Yearly")!.price / 12).toFixed(2)}/mo
                     </div>
+                    <div className="text-xs text-muted-foreground">billed yearly</div>
                   </div>
-                  <Button variant="ghost" size="sm" className="w-full group-hover:bg-primary group-hover:text-primary-foreground">
-                    View Plans →
-                  </Button>
                 </div>
-              </CardContent>
+
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
+                >
+                  View Plans →
+                </Button>
+              </div>
             </Card>
           ))}
         </div>
