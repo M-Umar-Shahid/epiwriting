@@ -7,6 +7,9 @@ import Env from 'pages/Env';
 import Home from 'pages/Home';
 import Login from 'pages/Login';
 import Thread from 'pages/Thread';
+import Dashboard from '@override/pages/Dashboard';
+import Plans from '@override/pages/Plans';
+import Chatbot from '@override/pages/Chatbot';
 
 export const router = createBrowserRouter(
   [
@@ -27,11 +30,23 @@ export const router = createBrowserRouter(
       element: <Element />
     },
     {
-      path: '/login',
+      path: '/auth',
       element: <Login />
     },
     {
-      path: '/login/callback',
+      path: '/dashboard',
+      element: <Dashboard />
+    },
+    {
+      path: '/plans/:diseaseId',
+      element: <Plans />
+    },
+    {
+      path: '/chatbot',
+      element: <Chatbot />
+    },
+    {
+      path: '/auth/callback',
       element: <AuthCallback />
     },
     {

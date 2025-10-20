@@ -1,7 +1,6 @@
 import getRouterBasename from '@/lib/router';
-import { toast } from 'sonner';
 
-import { ChainlitAPI, ClientError } from '@chainlit/react-client';
+import { ChainlitAPI } from '@chainlit/react-client';
 
 const devServer = 'http://localhost:8000' + getRouterBasename();
 const url = import.meta.env.DEV
@@ -12,15 +11,15 @@ const serverUrl = new URL(url);
 const httpEndpoint = serverUrl.toString();
 
 const on401 = () => {
-  if (window.location.pathname !== getRouterBasename() + '/login') {
+  if (window.location.pathname !== getRouterBasename() + '/auth') {
     // The credentials aren't correct, remove the token and redirect to login
-    window.location.href = getRouterBasename() + '/login';
+    window.location.href = getRouterBasename() + '/auth';
   }
 };
 
-const onError = (error: ClientError) => {
-  toast.error(error.toString());
-};
+// const onError = (error: ClientError) => {
+//   toast.error(error.toString());
+// };
 
 class ExtendedChainlitAPI extends ChainlitAPI {
   async shareThread(
@@ -64,7 +63,5 @@ class ExtendedChainlitAPI extends ChainlitAPI {
 export const apiClient = new ExtendedChainlitAPI(
   httpEndpoint,
   'webapp',
-  {}, // Optional - additionalQueryParams property.
   on401,
-  onError
 );

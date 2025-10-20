@@ -1,3 +1,4 @@
+.env
 venv/
 frontend/dist/
 frontend/node_modules/
