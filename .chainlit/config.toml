@@ -5,7 +5,6 @@ user_env = []
 session_timeout = 3600
 user_session_timeout = 1296000
 
-
 # Whether to persist user environment variables (API keys) to the database
 # Set to true to store user env vars in DB, false to exclude them for security
 persist_user_env = false
@@ -16,10 +15,6 @@ mask_user_env = false
 
 # Authorized origins
 allow_origins = ["*"]
-
-[security]
-# This must match CHAINLIT_AUTH_SECRET in your FastAPI backend .env
-secret = "a79M6MVX/wW=rJC5Fc.TQtNPnF:%Bl_I_~QDIYR@3SfQT4-?A~-q-Vdulr2mIi>_"
 
 [features]
 # Process and display HTML in messages. This can be a security risk (see https://stackoverflow.com/questions/19603097/why-is-it-dangerous-to-render-user-generated-html-or-javascript)
