@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
-import { LoginForm } from "./LoginForm";
-import { SignupForm } from "./SignUpForm";
+import { LoginForm } from "@override/components/ui/LoginForm";
+import { SignupForm } from "@override/components/ui/SignUpForm";
 
 const Auth = () => {
   const [isLogin, setIsLogin] = useState(true);

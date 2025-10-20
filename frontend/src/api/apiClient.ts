@@ -1,44 +1,25 @@
-export class ApiClient {
-  private baseUrl: string;
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8001";
 
-  constructor() {
-    this.baseUrl = import.meta.env.VITE_API_URL;
-  }
-
-  private async request(endpoint: string, options: RequestInit) {
-    try {
-      const response = await fetch(`${this.baseUrl}${endpoint}`, options);
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const message = errorData.detail || errorData.message || "Something went wrong";
-        throw new Error(message);
-      }
-
-      if (response.status === 204) return null;
-
-      return await response.json();
-    } catch (error: any) {
-      throw new Error(error.message || "Network error");
-    }
-  }
-
-  async login(email: string, password: string): Promise<string> {
-    const response = await this.request("/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-    return response.access_token;
-  }
-
+export const apiClient = {
   async signup(email: string, password: string, name: string) {
-    return this.request("/auth/signup", {
+    const response = await fetch(`${API_BASE_URL}/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password, name }),
     });
-  }
-}
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || "Signup failed");
+    return data;
+  },
 
-export const apiClient = new ApiClient();
+  async login(email: string, password: string) {
+    const response = await fetch(`${API_BASE_URL}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }), // ✅ FastAPI expects email, not username
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Invalid credentials");
+    return data;
+  },
+};

@@ -61,20 +61,9 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
   });
 
   const onSubmit = async (data: SignupFormData) => {
-    try {
-      const response = await apiClient.signup(data.email, data.password, data.name);
-      toast.success(response.message || "Account created successfully!");
-      reset();
-      setIsLogin(true); // Switch to login view
-    } catch (err: any) {
-      let errorMessage = err.message || "An error occurred";
-      if (err.message.includes("value is not a valid email address")) {
-        errorMessage = "Please enter a valid email address (e.g., user@domain.com)";
-      } else if (err.message.includes("Name")) {
-        errorMessage = err.message;
-      }
-      toast.error(errorMessage);
-    }
+    const response = await apiClient.signup(data.email, data.password, data.name);
+  toast.success(response.message || "Account created successfully!");
+  setIsLogin(true);
   };
 
   return (
@@ -104,7 +93,7 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
         error={errors.password}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
-        {isSubmitting ? "Signing Up..." : "Sign Up"}
+        {isSubmitting ? "Signing Up..." : "Yo Sign Up"}
       </Button>
     </form>
   );

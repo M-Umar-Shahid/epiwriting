@@ -1,0 +1,25 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Chainlit: Debug app.py",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "chainlit",
+        "args": [
+          "run",
+          "app.py",
+        //   "--port",
+        //   "8000"
+        ],
+        "console": "integratedTerminal",
+        "justMyCode": false,
+        "env": {
+          "CHAINLIT_DEBUG": "true",
+          "PYTHONUNBUFFERED": "1"
+        },
+        "cwd": "${workspaceFolder}"
+      }
+    ]
+  }
+  
