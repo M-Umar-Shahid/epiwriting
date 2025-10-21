@@ -47,11 +47,20 @@ export default function Login() {
     formData.append("username", email);
     formData.append("password", password);
   
-    const jsonPromise = apiClient.passwordAuth(formData); 
-    await handleAuth(jsonPromise);
+    const response = await fetch("http://localhost:8000/login", {
+      method: "POST",
+      body: formData,
+    });
+  
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(errText || "Login failed");
+    }
+  
+    const data = await response.json();
+    console.log("Logged in user:", data);
   };
   
-
   useEffect(() => {
     if (!authConfig) return;
 

@@ -1,30 +1,95 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card"; // simplified Card only
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { diseases } from "@/data/diseases";
 import { Search, LogOut } from "lucide-react";
+
+interface Plan {
+  id: string;
+  interval: "month" | "year";
+  intervalCount: number;
+  currency: string;
+  amount: number;
+}
+
+interface Disease {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  popular?: boolean;
+  plans: Plan[];
+}
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [diseases, setDiseases] = useState<Disease[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const categories = ["All", "Chronic", "Infectious", "Mental Health", "Autoimmune", "Cancer"];
+  const categories = [
+    "All",
+    "Chronic",
+    "Infectious",
+    "Mental Health",
+    "Autoimmune",
+    "Cancer",
+  ];
 
-  const filteredDiseases = diseases.filter((disease) => {
-    const matchesSearch = disease.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === "All" || disease.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  useEffect(() => {
+    const fetchDiseases = async () => {
+      try {
+        const response = await fetch("http://localhost:8001/api/diseases");
+        if (!response.ok) throw new Error("Failed to fetch diseases");
+        const data = await response.json();
+        setDiseases(data);
+      } catch (err: any) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchDiseases();
+  }, []);
 
   const handleLogout = () => {
     localStorage.removeItem("isAuthenticated");
     navigate("/auth");
   };
 
+  // 🔍 Apply search + category filters
+  const filteredDiseases = diseases.filter((disease) => {
+    const matchesSearch = disease.name
+      .toLowerCase()
+      .includes(searchQuery.toLowerCase());
+    const matchesCategory =
+      selectedCategory === "All" || disease.category === selectedCategory;
+    return matchesSearch && matchesCategory;
+  });
+
+  // 🧭 Loading and error states
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <p className="text-muted-foreground text-lg">Loading diseases...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <p className="text-destructive text-lg">Error: {error}</p>
+      </div>
+    );
+  }
+
+  // ✅ Main render
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5">
       <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10">
@@ -40,9 +105,12 @@ const Dashboard = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="mb-8 space-y-4">
           <div>
-            <h2 className="text-3xl font-bold mb-2">Select Your Research Focus</h2>
+            <h2 className="text-3xl font-bold mb-2">
+              Select Your Research Focus
+            </h2>
             <p className="text-muted-foreground">
-              Choose a disease area to access AI-powered insights from real-world health data
+              Choose a disease area to access AI-powered insights from
+              real-world health data
             </p>
           </div>
 
@@ -88,17 +156,36 @@ const Dashboard = () => {
                 )}
               </div>
 
-              <p className="text-sm text-muted-foreground">{disease.description}</p>
+              <p className="text-sm text-muted-foreground">
+                {disease.description}
+              </p>
 
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
                   <Badge variant="outline">{disease.category}</Badge>
                   <div className="text-right">
-                    <div className="text-sm text-muted-foreground">Starting at</div>
-                    <div className="text-lg font-bold text-primary">
-                      ${(disease.plans.find(p => p.duration === "Yearly")!.price / 12).toFixed(2)}/mo
+                    <div className="text-sm text-muted-foreground">
+                      Starting at
                     </div>
-                    <div className="text-xs text-muted-foreground">billed yearly</div>
+                    <div className="text-lg font-bold text-primary">
+                      {(() => {
+                        const yearlyPlan = disease.plans.find(
+                          (p) => p.interval === "year" && p.currency === "USD"
+                        );
+                        const displayPrice = yearlyPlan
+                          ? yearlyPlan.amount / 12
+                          : 0;
+
+                        return (
+                          <div className="text-lg font-bold text-primary">
+                            ${displayPrice.toFixed(2)}/mo
+                          </div>
+                        );
+                      })()}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      billed yearly
+                    </div>
                   </div>
                 </div>
 
@@ -116,7 +203,9 @@ const Dashboard = () => {
 
         {filteredDiseases.length === 0 && (
           <div className="text-center py-12">
-            <p className="text-muted-foreground text-lg">No diseases found matching your search.</p>
+            <p className="text-muted-foreground text-lg">
+              No diseases found matching your search.
+            </p>
           </div>
         )}
       </main>

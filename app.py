@@ -4,6 +4,8 @@ from passlib.context import CryptContext
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
+import json
+
 @cl.password_auth_callback
 async def auth_callback(username: str, password: str):
     try:
@@ -13,19 +15,24 @@ async def auth_callback(username: str, password: str):
         pool = await get_db_pool()
 
     async with pool.acquire() as conn:
-        user = await conn.fetchrow("SELECT * FROM users WHERE email=$1", username)
+        user = await conn.fetchrow('SELECT * FROM "User" WHERE identifier=$1', username)
         if not user:
             return None
 
-        if not pwd_context.verify(password, user["password_hash"]):
+        # Parse the metadata JSON
+        metadata = user["metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+
+        if not pwd_context.verify(password, metadata["password_hash"]):
             return None
 
         return cl.User(
-            identifier=user["email"],
+            identifier=user["identifier"],
             metadata={
                 "id": str(user["id"]),
-                "name": user["name"],
-                "email": user["email"]
+                "name": metadata["name"],
+                "email": metadata["email"]
             }
         )
 
