@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/override/components/ui/textfield";
@@ -35,10 +35,14 @@ export const LoginForm = ({
     handleSubmit,
     formState: { errors, isSubmitting },
     reset,
+    watch,
   } = useForm<FormValues>();
 
   const onSubmit = async (data: FormValues) => {
     if (!onPasswordSignIn) return;
+
+    // Clear any existing error state
+    setErrorState("");
 
     try {
       await onPasswordSignIn(data.email, data.password, callbackUrl);
@@ -46,6 +50,20 @@ export const LoginForm = ({
       setErrorState(err.message || "Login failed");
     }
   };
+
+  const clearError = () => {
+    setErrorState("");
+  };
+
+  // Watch form fields and clear error when user starts typing
+  const emailValue = watch("email");
+  const passwordValue = watch("password");
+
+  useEffect(() => {
+    if (errorState && (emailValue || passwordValue)) {
+      setErrorState("");
+    }
+  }, [emailValue, passwordValue, errorState]);
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">

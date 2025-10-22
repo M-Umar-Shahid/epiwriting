@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { LoginForm as CustomLoginForm } from "@/override/components/LoginForm";
 import { SignupForm } from "@/override/components/SignUpForm";
 import { ChainlitContext, useAuth, useConfig } from "@chainlit/react-client";
+import { toast } from "@/override/components/ui/toaster";
 
 export const LoginError = new Error(
   "Error logging in. Please try again later."
@@ -26,13 +27,31 @@ export default function Login() {
   };
 
   // Generic auth handler
-  const handleAuth = async (jsonPromise: Promise<any>, redirectURL?: string) => {
+  const handleAuth = async (
+    jsonPromise: Promise<any>,
+    redirectURL?: string
+  ) => {
     try {
       const json = await jsonPromise;
       handleCookieAuth(json);
       if (redirectURL) navigate(redirectURL);
     } catch (error: any) {
-      setError(error.message);
+      console.error("Auth error:", error);
+      let errorMessage = "Login failed. Please try again later.";
+
+      // Handle different types of errors
+      if (error.status === 401 || error.message?.includes("401")) {
+        errorMessage =
+          "Invalid email or password. Please check your credentials and try again.";
+      } else if (error.status === 403) {
+        errorMessage =
+          "Access denied. Please contact support if you believe this is an error.";
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+
+      setError(errorMessage);
+      toast.error(errorMessage);
     }
   };
 
@@ -43,30 +62,39 @@ export default function Login() {
   };
 
   const handlePasswordLogin = async (email: string, password: string) => {
-    const formData = new FormData();
-    formData.append("username", email);
-    formData.append("password", password);
-  
-    const response = await fetch("http://localhost:8000/login", {
-      method: "POST",
-      body: formData,
-    });
-  
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(errText || "Login failed");
+    try {
+      const formData = new FormData();
+      formData.append("username", email);
+      formData.append("password", password);
+
+      const jsonPromise = apiClient.passwordAuth(formData);
+      await handleAuth(jsonPromise);
+    } catch (error: any) {
+      console.error("Password login error:", error);
+      let errorMessage = "Login failed. Please try again later.";
+
+      // Handle specific error cases
+      if (error.status === 401 || error.message?.includes("401")) {
+        errorMessage =
+          "Invalid email or password. Please check your credentials and try again.";
+      } else if (error.status === 403) {
+        errorMessage =
+          "Access denied. Please contact support if you believe this is an error.";
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+
+      setError(errorMessage);
+      toast.error(errorMessage);
     }
-  
-    const data = await response.json();
-    console.log("Logged in user:", data);
   };
   
   useEffect(() => {
     if (!authConfig) return;
 
-    if (!authConfig.requireLogin) navigate("/");
+    if (!authConfig.requireLogin) navigate("/dashboard");
     if (authConfig.headerAuth) handleHeaderAuth();
-    if (user) navigate("/");
+    if (user) navigate("/dashboard");
   }, [authConfig, user]);
 
   return (

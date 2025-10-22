@@ -14,7 +14,7 @@ export default function AuthCallback() {
 
   useEffect(() => {
     if (user) {
-      navigate('/');
+      navigate('/dashboard');
     }
   }, [user]);
 

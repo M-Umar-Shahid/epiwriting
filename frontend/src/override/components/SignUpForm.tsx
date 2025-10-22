@@ -93,7 +93,7 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
         error={errors.password}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
-        {isSubmitting ? "Signing Up..." : "Yo Sign Up"}
+        {isSubmitting ? "Signing Up..." : "Sign Up"}
       </Button>
     </form>
   );

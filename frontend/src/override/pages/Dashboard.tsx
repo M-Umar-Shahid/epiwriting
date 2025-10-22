@@ -6,12 +6,20 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Search, LogOut } from "lucide-react";
 
+interface PriceDetail {
+  price: string;
+  stripePriceId: string;
+}
+
+interface CurrencyPrice {
+  usd?: PriceDetail;
+  brl?: PriceDetail;
+}
+
 interface Plan {
-  id: string;
-  interval: "month" | "year";
+  interval: string;
   intervalCount: number;
-  currency: string;
-  amount: number;
+  price: CurrencyPrice;
 }
 
 interface Disease {
@@ -19,7 +27,6 @@ interface Disease {
   name: string;
   description: string;
   category: string;
-  popular?: boolean;
   plans: Plan[];
 }
 
@@ -53,7 +60,6 @@ const Dashboard = () => {
         setLoading(false);
       }
     };
-
     fetchDiseases();
   }, []);
 
@@ -62,7 +68,6 @@ const Dashboard = () => {
     navigate("/auth");
   };
 
-  // 🔍 Apply search + category filters
   const filteredDiseases = diseases.filter((disease) => {
     const matchesSearch = disease.name
       .toLowerCase()
@@ -72,24 +77,20 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  // 🧭 Loading and error states
-  if (loading) {
+  if (loading)
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-muted-foreground text-lg">Loading diseases...</p>
       </div>
     );
-  }
 
-  if (error) {
+  if (error)
     return (
       <div className="min-h-screen flex items-center justify-center">
         <p className="text-destructive text-lg">Error: {error}</p>
       </div>
     );
-  }
 
-  // ✅ Main render
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5">
       <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10">
@@ -105,12 +106,9 @@ const Dashboard = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="mb-8 space-y-4">
           <div>
-            <h2 className="text-3xl font-bold mb-2">
-              Select Your Research Focus
-            </h2>
+            <h2 className="text-3xl font-bold mb-2">Select Your Research Focus</h2>
             <p className="text-muted-foreground">
-              Choose a disease area to access AI-powered insights from
-              real-world health data
+              Choose a disease area to access AI-powered insights from real-world health data
             </p>
           </div>
 
@@ -139,73 +137,55 @@ const Dashboard = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredDiseases.map((disease) => (
-            <Card
-              key={disease.id}
-              className="hover:shadow-lg transition-all duration-300 hover:scale-105 cursor-pointer group p-6 space-y-4"
-              onClick={() => navigate(`/plans/${disease.id}`)}
-            >
-              <div className="flex items-start justify-between">
-                <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
-                  {disease.name}
-                </h3>
-                {disease.popular && (
-                  <Badge variant="secondary" className="ml-2">
-                    Popular
-                  </Badge>
-                )}
-              </div>
+          {filteredDiseases.map((disease) => {
+            // Find the monthly or first available plan
+            const monthlyPlan =
+              disease.plans.find((p) => p.interval === "month" && p.intervalCount == 1 ) || disease.plans[0];
 
-              <p className="text-sm text-muted-foreground">
-                {disease.description}
-              </p>
+            const monthlyUSD = monthlyPlan?.price?.usd?.price
+              ? parseFloat(monthlyPlan.price.usd.price)
+              : 0;
 
-              <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
-                  <Badge variant="outline">{disease.category}</Badge>
-                  <div className="text-right">
-                    <div className="text-sm text-muted-foreground">
-                      Starting at
-                    </div>
-                    <div className="text-lg font-bold text-primary">
-                      {(() => {
-                        const yearlyPlan = disease.plans.find(
-                          (p) => p.interval === "year" && p.currency === "USD"
-                        );
-                        const displayPrice = yearlyPlan
-                          ? yearlyPlan.amount / 12
-                          : 0;
-
-                        return (
-                          <div className="text-lg font-bold text-primary">
-                            ${displayPrice.toFixed(2)}/mo
-                          </div>
-                        );
-                      })()}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      billed yearly
-                    </div>
-                  </div>
+            return (
+              <Card
+                key={disease.id}
+                className="hover:shadow-lg transition-all duration-300 hover:scale-105 cursor-pointer group p-6 space-y-4"
+                onClick={() => navigate(`/plans/${disease.id}`)}
+              >
+                <div className="flex items-start justify-between">
+                  <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
+                    {disease.name}
+                  </h3>
                 </div>
 
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
-                >
-                  View Plans →
-                </Button>
-              </div>
-            </Card>
-          ))}
+                <p className="text-sm text-muted-foreground">{disease.description}</p>
+
+                <div className="space-y-3 pt-2">
+                  <div className="flex items-center justify-between">
+                    <Badge variant="outline">{disease.category}</Badge>
+                    <div className="text-right">
+                      <div className="text-sm text-muted-foreground">Starting at</div>
+                      <div className="text-lg font-bold text-primary">
+                        ${monthlyUSD.toFixed(2)}/mo
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
+                  >
+                    View Plans →
+                  </Button>
+                </div>
+              </Card>
+            );
+          })}
         </div>
 
         {filteredDiseases.length === 0 && (
           <div className="text-center py-12">
-            <p className="text-muted-foreground text-lg">
-              No diseases found matching your search.
-            </p>
+            <p className="text-muted-foreground text-lg">No diseases found matching your search.</p>
           </div>
         )}
       </main>
