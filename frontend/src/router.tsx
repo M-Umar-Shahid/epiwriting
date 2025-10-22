@@ -5,7 +5,7 @@ import AuthCallback from 'pages/AuthCallback';
 import Element from 'pages/Element';
 import Env from 'pages/Env';
 import Home from 'pages/Home';
-import Login from 'pages/Login';
+import Login from '@override/pages/Login';
 import Thread from 'pages/Thread';
 import Dashboard from '@override/pages/Dashboard';
 import Plans from '@override/pages/Plans';

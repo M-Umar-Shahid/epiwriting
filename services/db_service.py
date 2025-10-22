@@ -1,16 +1,18 @@
 import asyncpg
 from typing import Optional
 
-# Global variable to hold the database connection pool
+from core.config import settings
+
 _db_pool: Optional[asyncpg.Pool] = None
 
 
-async def init_db_pool(database_url: str):
+async def init_db_pool():
     """
     Initialize a global asyncpg connection pool.
     Should be called once at startup.
     """
     global _db_pool
+    database_url=settings.DATABASE_URL
     if _db_pool is None:
         _db_pool = await asyncpg.create_pool(
             dsn=database_url,
@@ -29,7 +31,7 @@ async def get_db_pool() -> asyncpg.Pool:
     """
     global _db_pool
     if _db_pool is None:
-        raise RuntimeError("Database pool not initialized. Call init_db_pool() first.")
+        await init_db_pool()
     return _db_pool
 
 
