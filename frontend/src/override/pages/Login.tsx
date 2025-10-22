@@ -92,9 +92,9 @@ export default function Login() {
   useEffect(() => {
     if (!authConfig) return;
 
-    if (!authConfig.requireLogin) navigate("/");
+    if (!authConfig.requireLogin) navigate("/dashboard");
     if (authConfig.headerAuth) handleHeaderAuth();
-    if (user) navigate("/");
+    if (user) navigate("/dashboard");
   }, [authConfig, user]);
 
   return (
