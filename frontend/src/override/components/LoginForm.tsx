@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/override/components/ui/textfield";
 import { toast } from "@override/components/ui/toaster";
+import { Eye, EyeOff } from "lucide-react";
 
 interface Props {
   error?: string;
@@ -29,6 +30,7 @@ export const LoginForm = ({
   providers = [],
 }: Props) => {
   const [errorState, setErrorState] = useState(error);
+  const [showPassword, setShowPassword] = useState(false);
 
   const {
     register,
@@ -83,6 +85,7 @@ export const LoginForm = ({
         placeholder="••••••••"
         register={register("password", { required: "Password is required" })}
         error={errors.password}
+        showPasswordToggle={true}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
         {isSubmitting ? "Signing In..." : "Sign In"}

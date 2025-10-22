@@ -118,6 +118,7 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
         placeholder="••••••••"
         register={register("password")}
         error={errors.password}
+        showPasswordToggle={true}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
         {isSubmitting ? "Signing Up..." : "Sign Up"}

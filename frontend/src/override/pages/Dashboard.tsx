@@ -6,23 +6,34 @@ import { Card } from "@/components/ui/card"; // simplified Card only
 import { Button } from "@/components/ui/button";
 import { diseases } from "@/data/diseases";
 import { Search, LogOut } from "lucide-react";
+import { useAuth } from "@chainlit/react-client";
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const navigate = useNavigate();
+  const { logout } = useAuth();
 
-  const categories = ["All", "Chronic", "Infectious", "Mental Health", "Autoimmune", "Cancer"];
+  const categories = [
+    "All",
+    "Chronic",
+    "Infectious",
+    "Mental Health",
+    "Autoimmune",
+    "Cancer",
+  ];
 
   const filteredDiseases = diseases.filter((disease) => {
-    const matchesSearch = disease.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === "All" || disease.category === selectedCategory;
+    const matchesSearch = disease.name
+      .toLowerCase()
+      .includes(searchQuery.toLowerCase());
+    const matchesCategory =
+      selectedCategory === "All" || disease.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
   const handleLogout = () => {
-    localStorage.removeItem("isAuthenticated");
-    navigate("/auth");
+    logout(true); // true means redirect to login page
   };
 
   return (
@@ -40,9 +51,12 @@ const Dashboard = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="mb-8 space-y-4">
           <div>
-            <h2 className="text-3xl font-bold mb-2">Select Your Research Focus</h2>
+            <h2 className="text-3xl font-bold mb-2">
+              Select Your Research Focus
+            </h2>
             <p className="text-muted-foreground">
-              Choose a disease area to access AI-powered insights from real-world health data
+              Choose a disease area to access AI-powered insights from
+              real-world health data
             </p>
           </div>
 
@@ -88,17 +102,28 @@ const Dashboard = () => {
                 )}
               </div>
 
-              <p className="text-sm text-muted-foreground">{disease.description}</p>
+              <p className="text-sm text-muted-foreground">
+                {disease.description}
+              </p>
 
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
                   <Badge variant="outline">{disease.category}</Badge>
                   <div className="text-right">
-                    <div className="text-sm text-muted-foreground">Starting at</div>
-                    <div className="text-lg font-bold text-primary">
-                      ${(disease.plans.find(p => p.duration === "Yearly")!.price / 12).toFixed(2)}/mo
+                    <div className="text-sm text-muted-foreground">
+                      Starting at
                     </div>
-                    <div className="text-xs text-muted-foreground">billed yearly</div>
+                    <div className="text-lg font-bold text-primary">
+                      $
+                      {(
+                        disease.plans.find((p) => p.duration === "Yearly")!
+                          .price / 12
+                      ).toFixed(2)}
+                      /mo
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      billed yearly
+                    </div>
                   </div>
                 </div>
 
@@ -116,7 +141,9 @@ const Dashboard = () => {
 
         {filteredDiseases.length === 0 && (
           <div className="text-center py-12">
-            <p className="text-muted-foreground text-lg">No diseases found matching your search.</p>
+            <p className="text-muted-foreground text-lg">
+              No diseases found matching your search.
+            </p>
           </div>
         )}
       </main>
