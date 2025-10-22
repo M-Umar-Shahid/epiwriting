@@ -20,7 +20,7 @@ const Success = () => {
         <CheckCircle className="text-green-600 w-20 h-20 mx-auto mb-4" />
         <h1 className="text-3xl font-bold text-green-700 mb-2">Payment Successful 🎉</h1>
         <p className="text-muted-foreground mb-6">
-          Thank you for subscribing! Your payment has been confirmed.
+          Thank you for subscribing!
         </p>
 
         <div className="space-y-2 text-sm text-gray-600">
