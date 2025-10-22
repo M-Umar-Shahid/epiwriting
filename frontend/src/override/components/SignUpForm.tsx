@@ -61,9 +61,36 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
   });
 
   const onSubmit = async (data: SignupFormData) => {
-    const response = await apiClient.signup(data.email, data.password, data.name);
-  toast.success(response.message || "Account created successfully!");
-  setIsLogin(true);
+    try {
+      const response = await apiClient.signup(
+        data.email,
+        data.password,
+        data.name
+      );
+      toast.success(response.message || "Account created successfully!");
+      setIsLogin(true);
+    } catch (err: any) {
+      console.error("Signup error:", err);
+
+      let message = "Signup failed. Please try again.";
+
+      // Handle different types of errors
+      if (err.name === "TypeError" && err.message.includes("fetch")) {
+        message =
+          "Unable to connect to server. Please check your connection and try again.";
+      } else if (err.message?.includes("User already exists")) {
+        message = "An account with this email already exists.";
+      } else if (err.message?.includes("400")) {
+        message =
+          "Invalid signup data. Please check your information and try again.";
+      } else if (err.message?.includes("500")) {
+        message = "Server error. Please try again later.";
+      } else if (typeof err?.message === "string" && err.message.length) {
+        message = err.message;
+      }
+
+      toast.error(message);
+    }
   };
 
   return (
@@ -93,7 +120,7 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
         error={errors.password}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
-        {isSubmitting ? "Signing Up..." : "Yo Sign Up"}
+        {isSubmitting ? "Signing Up..." : "Sign Up"}
       </Button>
     </form>
   );

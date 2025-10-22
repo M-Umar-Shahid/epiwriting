@@ -22,11 +22,6 @@ async def auth_callback(username: str, password: str):
 
         return cl.User(
             identifier=user["identifier"],
-            # metadata={
-            #     "id": str(user["id"]),
-            #     "name": user["name"],
-            #     "email": user["email"]
-            # }
         )
 
 @cl.on_chat_start
