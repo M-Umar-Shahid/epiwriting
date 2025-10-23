@@ -37,6 +37,7 @@ const Plans = () => {
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
   const [loading, setLoading] = useState(true);
   const [currency, setCurrency] = useState<"usd" | "brl">("usd");
+  const [isProcessing, setIsProcessing] = useState(false); 
 
   // Detect user locale and set currency
   useEffect(() => {
@@ -48,7 +49,7 @@ const Plans = () => {
   useEffect(() => {
     const fetchDisease = async () => {
       try {
-        const res = await fetch(`http://localhost:8001/api/diseases`);
+        const res = await fetch(`http://localhost:8001/api/v1/diseases`);
         if (!res.ok) throw new Error("Failed to fetch diseases");
         const all = await res.json();
         const found = all.find((d: Disease) => d.id === diseaseId);
@@ -73,19 +74,28 @@ const Plans = () => {
   const handleProceedToPayment = async () => {
     if (!selectedPlan) return toast.error("Select a plan first");
     if (!user?.identifier) return toast.error("User email not found");
+    if (isProcessing) return;
+
+    setIsProcessing(true);
   
     try {
       const priceId = selectedPlan.price[currency].stripePriceId; 
-      if (!priceId) return toast.error("Stripe price ID missing");
+      if (!priceId) {
+        toast.error("Stripe price ID missing");
+        setIsProcessing(false);
+        return;
+      }
   
       toast.success("Redirecting to payment...");
   
-      const res = await fetch("http://localhost:8001/api/checkout", {
+      const res = await fetch("http://localhost:8001/api/stripe/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Control": "no-cache", "Content-Type": "application/json" },
         body: JSON.stringify({
           price_id: priceId,
           customer_email: user.identifier,
+          disease_id: diseaseId,
+          timestamp: Date.now(),
         }),
       });
   
@@ -94,13 +104,31 @@ const Plans = () => {
         window.location.href = data.url;
       } else {
         toast.error(data.detail || "Failed to create session");
+        setIsProcessing(false); 
       }
     } catch (err) {
       console.error(err);
       toast.error("Error creating checkout session");
+      setIsProcessing(false);
     }
   };
-  
+
+  // ✅ Sort plans in correct order: Monthly -> 6-Month -> Yearly
+  const sortedPlans = disease?.plans ? [...disease.plans].sort((a, b) => {
+    // Monthly (intervalCount = 1) comes first
+    if (a.interval === 'month' && a.intervalCount === 1) return -1;
+    if (b.interval === 'month' && b.intervalCount === 1) return 1;
+    
+    // 6-month (intervalCount = 6) comes second
+    if (a.interval === 'month' && a.intervalCount === 6) return -1;
+    if (b.interval === 'month' && b.intervalCount === 6) return 1;
+    
+    // Yearly comes last
+    if (a.interval === 'year') return 1;
+    if (b.interval === 'year') return -1;
+    
+    return 0;
+  }) : [];
 
   if (loading)
     return (
@@ -144,80 +172,81 @@ const Plans = () => {
 
           {/* Pricing Plans */}
           <div className="grid md:grid-cols-3 gap-6 mb-8">
-            {disease.plans
-              .map((plan) => {
-                const price = plan.price[currency];
-                const label =
-                  plan.interval === "year"
-                    ? "Yearly"
-                    : plan.interval === "month" && plan.intervalCount == 6
-                    ? "6-Month"
-                    : "Monthly";
+            {sortedPlans.map((plan) => {
+              const price = plan.price[currency];
+              const label =
+                plan.interval === "year"
+                  ? "Yearly"
+                  : plan.interval === "month" && plan.intervalCount === 6
+                  ? "6-Month"
+                  : "Monthly";
 
-                const isSelected = selectedPlan === plan;
+              const isSelected = selectedPlan === plan;
 
-                // Per-month breakdown
-                const perMonth =
-                  plan.interval === "year"
-                    ? parseFloat(price.price) / 12
-                    : plan.interval === "month" && plan.intervalCount == 6
-                    ? parseFloat(price.price) / 6
-                    : parseFloat(price.price);
+              // Per-month breakdown
+              const perMonth =
+                plan.interval === "year"
+                  ? parseFloat(price.price) / 12
+                  : plan.interval === "month" && plan.intervalCount === 6
+                  ? parseFloat(price.price) / 6
+                  : parseFloat(price.price);
 
-                // Display billing note
-                const billingNote =
-                  plan.interval === "year"
-                    ? `Billed annually (${formatCurrency(price.price)} total)`
-                    : plan.interval === "month" && plan.intervalCount == 6
-                    ? `Billed every 6 months (${formatCurrency(
-                        price.price
-                      )} total)`
-                    : "Billed monthly";
+              // Display billing note
+              const billingNote =
+                plan.interval === "year"
+                  ? `Billed annually (${formatCurrency(price.price)} total)`
+                  : plan.interval === "month" && plan.intervalCount === 6
+                  ? `Billed every 6 months (${formatCurrency(
+                      price.price
+                    )} total)`
+                  : "Billed monthly";
 
-                return (
-                  <Card
-                    key={plan.interval}
-                    onClick={() => setSelectedPlan(plan)}
-                    className={`relative cursor-pointer transition-all duration-300 p-6 text-center ${
-                      isSelected
-                        ? "ring-2 ring-primary shadow-lg scale-105"
-                        : "hover:shadow-md hover:scale-102"
-                    }`}
-                  >
-                    {/* Best Value Badge */}
-                    {plan.interval === "year" && (
-                      <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
-                        <Badge className="bg-accent text-accent-foreground">
-                          Best Value
-                        </Badge>
+              return (
+                <Card
+                  key={`${plan.interval}-${plan.intervalCount}`} // ✅ Better unique key
+                  onClick={() => !isProcessing && setSelectedPlan(plan)}
+                  className={`relative cursor-pointer transition-all duration-300 p-6 text-center ${
+                    isProcessing ? "opacity-50 cursor-not-allowed" : ""
+                  } ${
+                    isSelected
+                      ? "ring-2 ring-primary shadow-lg scale-105"
+                      : "hover:shadow-md hover:scale-102"
+                  }`}
+                >
+                  {/* Best Value Badge */}
+                  {plan.interval === "year" && (
+                    <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
+                      <Badge className="bg-accent text-accent-foreground">
+                        Best Value
+                      </Badge>
+                    </div>
+                  )}
+
+                  <h3 className="text-2xl font-semibold">{label}</h3>
+                  <div className="mt-6 space-y-3">
+                    <div>
+                      <div className="text-4xl font-bold text-primary">
+                        {formatCurrency(perMonth.toFixed(2))}
+                      </div>
+                      <div className="text-muted-foreground text-sm">
+                        per month
+                      </div>
+                    </div>
+
+                    <div className="text-sm text-muted-foreground">
+                      {billingNote}
+                    </div>
+
+                    {isSelected && (
+                      <div className="flex items-center justify-center text-primary pt-2">
+                        <Check className="w-5 h-5 mr-2" />
+                        <span className="font-medium">Selected</span>
                       </div>
                     )}
-
-                    <h3 className="text-2xl font-semibold">{label}</h3>
-                    <div className="mt-6 space-y-3">
-                      <div>
-                        <div className="text-4xl font-bold text-primary">
-                          {formatCurrency(perMonth.toFixed(2))}
-                        </div>
-                        <div className="text-muted-foreground text-sm">
-                          per month
-                        </div>
-                      </div>
-
-                      <div className="text-sm text-muted-foreground">
-                        {billingNote}
-                      </div>
-
-                      {isSelected && (
-                        <div className="flex items-center justify-center text-primary pt-2">
-                          <Check className="w-5 h-5 mr-2" />
-                          <span className="font-medium">Selected</span>
-                        </div>
-                      )}
-                    </div>
-                  </Card>
-                );
-              })}
+                  </div>
+                </Card>
+              );
+            })}
           </div>
 
           {/* Order Summary */}
@@ -230,7 +259,12 @@ const Plans = () => {
               </div>
               <div className="flex justify-between">
                 <span>Plan:</span>
-                <span>{selectedPlan.intervalCount} {selectedPlan.interval}</span>
+                <span>
+                  {selectedPlan.intervalCount === 1 ? '' : `${selectedPlan.intervalCount} `}
+                  {selectedPlan.interval === 'year' ? 'Year' : 
+                   selectedPlan.interval === 'month' && selectedPlan.intervalCount === 6 ? 'Months' : 
+                   'Month'}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Total:</span>
@@ -238,8 +272,12 @@ const Plans = () => {
                   {formatCurrency(selectedPlan.price[currency].price)}
                 </span>
               </div>
-              <Button className="w-full mt-4" onClick={handleProceedToPayment}>
-                Proceed to Payment
+              <Button 
+                className="w-full mt-4" 
+                onClick={handleProceedToPayment}
+                disabled={isProcessing}
+              >
+                {isProcessing ? "Processing..." : "Proceed to Payment"}
               </Button>
             </Card>
           )}

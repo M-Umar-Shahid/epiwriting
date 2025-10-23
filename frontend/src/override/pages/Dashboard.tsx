@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Search, LogOut } from "lucide-react";
+import { useAuth } from "@chainlit/react-client";
 
 interface PriceDetail {
   price: string;
@@ -34,9 +35,12 @@ const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [diseases, setDiseases] = useState<Disease[]>([]);
+  const [activePlans, setActivePlans] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
 
   const categories = [
     "All",
@@ -47,25 +51,44 @@ const Dashboard = () => {
     "Cancer",
   ];
 
+  // ✅ Fetch all diseases
   useEffect(() => {
     const fetchDiseases = async () => {
       try {
-        const response = await fetch("http://localhost:8001/api/diseases");
+        const response = await fetch("http://localhost:8001/api/v1/diseases");
         if (!response.ok) throw new Error("Failed to fetch diseases");
         const data = await response.json();
         setDiseases(data);
       } catch (err: any) {
         setError(err.message);
-      } finally {
-        setLoading(false);
       }
     };
     fetchDiseases();
   }, []);
 
+  // ✅ Fetch user’s active subscriptions
+  useEffect(() => {
+    const fetchSubscriptions = async () => {
+      if (!user?.identifier) return;
+      try {
+        const response = await fetch(
+          `http://localhost:8001/api/stripe/user-subscriptions?email=${user.identifier}`
+        );
+        if (!response.ok) throw new Error("Failed to fetch subscriptions");
+        const data = await response.json();
+        const activeIds = data.map((s: any) => s.diseaseId);
+        setActivePlans(activeIds);
+      } catch (err: any) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchSubscriptions();
+  }, [user]);
+
   const handleLogout = () => {
-    localStorage.removeItem("isAuthenticated");
-    navigate("/auth");
+    logout(true);
   };
 
   const filteredDiseases = diseases.filter((disease) => {
@@ -138,27 +161,39 @@ const Dashboard = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredDiseases.map((disease) => {
-            // Find the monthly or first available plan
             const monthlyPlan =
-              disease.plans.find((p) => p.interval === "month" && p.intervalCount == 1 ) || disease.plans[0];
+              disease.plans.find(
+                (p) => p.interval === "month" && p.intervalCount === 1
+              ) || disease.plans[0];
 
             const monthlyUSD = monthlyPlan?.price?.usd?.price
               ? parseFloat(monthlyPlan.price.usd.price)
               : 0;
 
+            const isActive = activePlans.includes(disease.id);
+
             return (
               <Card
                 key={disease.id}
-                className="hover:shadow-lg transition-all duration-300 hover:scale-105 cursor-pointer group p-6 space-y-4"
-                onClick={() => navigate(`/plans/${disease.id}`)}
+                className={`group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer`}
+                onClick={() =>
+                  isActive
+                    ? navigate(`/chatbot/${disease.id}`)
+                    : navigate(`/plans/${disease.id}`)
+                }
               >
                 <div className="flex items-start justify-between">
                   <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
                     {disease.name}
                   </h3>
+                  {isActive && (
+                    <Badge className="bg-green-500 text-white">Active Plan</Badge>
+                  )}
                 </div>
 
-                <p className="text-sm text-muted-foreground">{disease.description}</p>
+                <p className="text-sm text-muted-foreground">
+                  {disease.description}
+                </p>
 
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between">
@@ -175,7 +210,7 @@ const Dashboard = () => {
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
                   >
-                    View Plans →
+                    {isActive ? "Open Chatbot →" : "View Plans →"}
                   </Button>
                 </div>
               </Card>
@@ -185,7 +220,9 @@ const Dashboard = () => {
 
         {filteredDiseases.length === 0 && (
           <div className="text-center py-12">
-            <p className="text-muted-foreground text-lg">No diseases found matching your search.</p>
+            <p className="text-muted-foreground text-lg">
+              No diseases found matching your search.
+            </p>
           </div>
         )}
       </main>
