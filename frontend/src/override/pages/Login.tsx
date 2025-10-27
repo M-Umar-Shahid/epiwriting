@@ -88,7 +88,7 @@ export default function Login() {
       toast.error(errorMessage);
     }
   };
-
+  
   useEffect(() => {
     if (!authConfig) return;
 

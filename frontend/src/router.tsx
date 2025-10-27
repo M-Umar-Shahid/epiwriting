@@ -1,62 +1,72 @@
-import getRouterBasename from '@/lib/router';
-import { Navigate, createBrowserRouter } from 'react-router-dom';
+import getRouterBasename from "@/lib/router";
+import { Navigate, createBrowserRouter } from "react-router-dom";
 
-import AuthCallback from 'pages/AuthCallback';
-import Element from 'pages/Element';
-import Env from 'pages/Env';
-import Home from 'pages/Home';
-import Login from '@override/pages/Login';
-import Thread from 'pages/Thread';
-import Dashboard from '@override/pages/Dashboard';
-import Plans from '@override/pages/Plans';
-import Chatbot from '@override/pages/Chatbot';
+import AuthCallback from "pages/AuthCallback";
+import Element from "pages/Element";
+import Env from "pages/Env";
+import Home from "pages/Home";
+import Login from "@/override/pages/Login";
+import Thread from "pages/Thread";
+import Dashboard from "@/override/pages/Dashboard";
+import Plans from "@/override/pages/Plans";
+import Chatbot from "@/override/pages/Chatbot";
+import Success from "@/override/pages/Success";
+import Cancel  from "@/override/pages/Cancel";
 
 export const router = createBrowserRouter(
   [
     {
-      path: '/',
-      element: <Home />
+      path: "/",
+      element: <Home />,
     },
     {
-      path: '/env',
-      element: <Env />
+      path: "/env",
+      element: <Env />,
     },
     {
-      path: '/thread/:id?',
-      element: <Thread />
+      path: "/thread/:id?",
+      element: <Thread />,
     },
     {
-      path: '/element/:id',
-      element: <Element />
+      path: "/element/:id",
+      element: <Element />,
     },
     {
-      path: '/auth',
-      element: <Login />
+      path: "/auth",
+      element: <Login />,
     },
     {
-      path: '/dashboard',
-      element: <Dashboard />
+      path: "/dashboard",
+      element: <Dashboard />,
     },
     {
-      path: '/plans/:diseaseId',
-      element: <Plans />
+      path: "/plans/:diseaseId",
+      element: <Plans />,
     },
     {
-      path: '/chatbot',
-      element: <Chatbot />
+      path: "/chatbot",
+      element: <Chatbot />,
     },
     {
-      path: '/auth/callback',
-      element: <AuthCallback />
+      path: "/auth/callback",
+      element: <AuthCallback />,
     },
     {
-      path: '/share/:id',
-      element: <Thread />
+      path: "/share/:id",
+      element: <Thread />,
     },
     {
-      path: '*',
-      element: <Navigate replace to="/" />
-    }
+      path: "*",
+      element: <Navigate replace to="/dashboard" />,
+    },
+    {
+      path: "/stripe-payment/success",
+      element: <Success />,
+    },
+    {
+      path: "/stripe-payment/cancel",
+      element: <Cancel />,
+    },
   ],
   { basename: getRouterBasename() }
 );

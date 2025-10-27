@@ -1,46 +1,130 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card"; 
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { diseases } from "@/data/diseases";
 import { ArrowLeft, Check } from "lucide-react";
-import { toast } from "@override/components/ui/toaster";
+import { toast } from "@/override/components/ui/toaster";
+import { useAuth } from "@chainlit/react-client";
+import api from "@/override/api/apiClient";
+import { ICheckoutResponse, IDisease } from "@/override/types/disease";
+import { IPlan } from "@/override/types/plan";
+import { PLANS_ENDPOINT, STRIPE_CHECKOUT_ENDPOINT } from "@/override/lib/constants";
+import { Currency, Interval } from "@/override/types/enums";
+import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
+import Loader from "@/override/components/ui/Loader";
 
 const Plans = () => {
+  const { user } = useAuth();
   const { diseaseId } = useParams();
   const navigate = useNavigate();
-  const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
+  const [disease, setDisease] = useState<IDisease | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<IPlan | null>(null);
+  const [loading, setLoading] = useState(true);
+  const { currency, loading: locationLoading } = useUserLocationCurrency();
+  const [isProcessing, setIsProcessing] = useState(false);
 
-  const disease = diseases.find((d) => d.id === Number(diseaseId));
+  useEffect(() => {
+    const fetchDisease = async () => {
+      try {
+        const diseaseData: IDisease = await api.get<IDisease>(
+          `${PLANS_ENDPOINT}/${diseaseId}`
+        );
+        setDisease(diseaseData);
+      } catch (error) {
+        toast.error("Failed to load disease information");
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchDisease();
+  }, [diseaseId]);
 
-  if (!disease) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p>Disease not found</p>
-      </div>
-    );
-  }
+  // Currency formatter
+  const formatCurrency = (val: string) =>
+    new Intl.NumberFormat(currency === "usd" ? "en-US" : "pt-BR", {
+      style: "currency",
+      currency: currency.toUpperCase(),
+    }).format(parseFloat(val));
 
-  const handleProceedToPayment = () => {
-    if (!selectedPlan) {
-      toast.error("Please select a subscription plan");
-      return;
+  // Handle checkout redirect using API client
+  const handleProceedToPayment = async () => {
+    if (!selectedPlan) return toast.error("Select a plan first");
+    if (!user?.identifier) return toast.error("User email not found");
+    if (isProcessing) return;
+
+    setIsProcessing(true);
+
+    try {
+      const priceId = selectedPlan.price[currency].stripePriceId;
+      if (!priceId) {
+        toast.error("Stripe price ID missing");
+        setIsProcessing(false);
+        return;
+      }
+
+      const checkoutData = {
+        price_id: priceId,
+        customer_email: user.identifier,
+        disease_id: diseaseId,
+        timestamp: Date.now(),
+      };
+
+      const data: ICheckoutResponse = await api.post<ICheckoutResponse>(
+        `${STRIPE_CHECKOUT_ENDPOINT}`,
+        checkoutData
+      );
+
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        toast.error("Failed to create checkout session");
+        setIsProcessing(false);
+      }
+    } catch (error) {
+      console.error("Checkout error:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Error creating checkout session"
+      );
+      setIsProcessing(false);
     }
-    toast.success("Proceeding to payment...");
-    setTimeout(() => {
-      localStorage.setItem("subscription", JSON.stringify({ disease: disease.name, plan: selectedPlan }));
-      navigate(`/chatbot?disease=${disease.name}&plan=${selectedPlan}`);
-    }, 1000);
   };
+
+  const sortedPlans = disease?.plans
+    ? [...disease.plans].sort((a, b) => {
+        if (a.interval === Interval.MONTH && a.intervalCount === 1) return -1;
+        if (b.interval === Interval.MONTH && b.intervalCount === 1) return 1;
+
+        if (a.interval === Interval.MONTH && a.intervalCount === 6) return -1;
+        if (b.interval === Interval.MONTH && b.intervalCount === 6) return 1;
+
+        if (a.interval === Interval.YEAR) return 1;
+        if (b.interval === Interval.YEAR) return -1;
+
+        return 0;
+      })
+    : [];
+
+  if (loading || locationLoading) return <Loader message="Detecting your region..." />;
+  
+  if (!disease)
+    return (
+      <div className="text-center py-20 text-red-500">Disease not found.</div>
+    );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5">
       <header className="border-b bg-card/50 backdrop-blur-sm">
         <div className="container mx-auto px-4 py-4">
-          <Button variant="ghost" onClick={() => navigate("/dashboard")} size="sm">
+          <Button
+            variant="ghost"
+            onClick={() => navigate("/dashboard")}
+            size="sm"
+          >
             <ArrowLeft className="w-4 h-4 mr-2" />
-            Back to Dashboard
+            Back
           </Button>
         </div>
       </header>
@@ -52,63 +136,80 @@ const Plans = () => {
               {disease.category}
             </Badge>
             <h1 className="text-4xl font-bold mb-4">{disease.name}</h1>
-            <p className="text-muted-foreground text-lg">{disease.description}</p>
+            <p className="text-muted-foreground text-lg">
+              {disease.description}
+            </p>
           </div>
 
           <div className="grid md:grid-cols-3 gap-6 mb-8">
-            {disease.plans.map((plan) => {
-              const isSelected = selectedPlan === plan.duration;
-              const isBestValue = plan.duration === "Yearly";
-              const monthlyEquivalent =
-                plan.duration === "Yearly"
-                  ? plan.price / 12
-                  : plan.duration === "6-Month"
-                  ? plan.price / 6
-                  : plan.price;
+            {sortedPlans.map((plan) => {
+              const price = plan.price[currency];
+              const label =
+                plan.interval === Interval.YEAR
+                  ? "Yearly"
+                  : plan.interval === Interval.MONTH && plan.intervalCount === 6
+                  ? "6-Month"
+                  : "Monthly";
+
+              const isSelected = selectedPlan === plan;
+
+              const perMonth =
+                plan.interval === "year"
+                  ? parseFloat(price.price) / 12
+                  : plan.interval === "month" && plan.intervalCount === 6
+                  ? parseFloat(price.price) / 6
+                  : parseFloat(price.price);
+
+              const billingNote =
+                plan.interval === Interval.YEAR
+                  ? `Billed annually (${formatCurrency(price.price)} total)`
+                  : plan.interval === Interval.MONTH && plan.intervalCount === 6
+                  ? `Billed every 6 months (${formatCurrency(
+                      price.price
+                    )} total)`
+                  : "Billed monthly";
 
               return (
                 <Card
-                  key={plan.duration}
-                  title={plan.duration}
-                  className={`relative cursor-pointer transition-all duration-300 ${
+                  key={`${plan.interval}-${plan.intervalCount}`}
+                  onClick={() => !isProcessing && setSelectedPlan(plan)}
+                  className={`relative cursor-pointer transition-all duration-300 p-6 text-center ${
+                    isProcessing ? "opacity-50 cursor-not-allowed" : ""
+                  } ${
                     isSelected
                       ? "ring-2 ring-primary shadow-lg scale-105"
                       : "hover:shadow-md hover:scale-102"
                   }`}
-                  onClick={() => setSelectedPlan(plan.duration)}
                 >
-                  {isBestValue && (
+                  {plan.interval === "year" && (
                     <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
-                      <Badge className="bg-accent text-accent-foreground">Best Value</Badge>
+                      <Badge className="bg-accent text-accent-foreground">
+                        Best Value
+                      </Badge>
                     </div>
                   )}
 
-                  <div className="text-center p-6">
-                    <h3 className="text-2xl font-semibold">{plan.duration}</h3>
-                    {plan.savings && (
-                      <Badge variant="secondary" className="mt-2">
-                        {plan.savings}
-                      </Badge>
-                    )}
-
-                    <div className="mt-6 space-y-3">
-                      <div>
-                        <div className="text-4xl font-bold text-primary">${monthlyEquivalent.toFixed(2)}</div>
-                        <div className="text-muted-foreground text-sm">per month</div>
+                  <h3 className="text-2xl font-semibold">{label}</h3>
+                  <div className="mt-6 space-y-3">
+                    <div>
+                      <div className="text-4xl font-bold text-primary">
+                        {formatCurrency(perMonth.toFixed(2))}
                       </div>
-                      {plan.duration !== "Monthly" && (
-                        <div className="text-sm text-muted-foreground">
-                          ${plan.price} billed{" "}
-                          {plan.duration === "Yearly" ? "annually" : "every 6 months"}
-                        </div>
-                      )}
-                      {isSelected && (
-                        <div className="flex items-center justify-center text-primary pt-2">
-                          <Check className="w-5 h-5 mr-2" />
-                          <span className="font-medium">Selected</span>
-                        </div>
-                      )}
+                      <div className="text-muted-foreground text-sm">
+                        per month
+                      </div>
                     </div>
+
+                    <div className="text-sm text-muted-foreground">
+                      {billingNote}
+                    </div>
+
+                    {isSelected && (
+                      <div className="flex items-center justify-center text-primary pt-2">
+                        <Check className="w-5 h-5 mr-2" />
+                        <span className="font-medium">Selected</span>
+                      </div>
+                    )}
                   </div>
                 </Card>
               );
@@ -116,34 +217,38 @@ const Plans = () => {
           </div>
 
           {selectedPlan && (
-            <Card className="bg-primary/5 border-2 border-primary/20 animate-fade-in p-6 space-y-6">
-              <h3 className="text-2xl font-semibold">Order Summary</h3>
-              <p className="text-sm text-muted-foreground">Review your subscription details</p>
-
-              <div className="space-y-3">
-                <div className="flex justify-between py-2">
-                  <span className="text-muted-foreground">Research Focus:</span>
-                  <span className="font-semibold">{disease.name}</span>
-                </div>
-                <div className="flex justify-between py-2">
-                  <span className="text-muted-foreground">Subscription Plan:</span>
-                  <span className="font-semibold">{selectedPlan}</span>
-                </div>
-                <div className="flex justify-between py-2">
-                  <span className="text-muted-foreground">Category:</span>
-                  <Badge variant="outline">{disease.category}</Badge>
-                </div>
+            <Card className="p-6 mt-6 space-y-4 border-primary/20 bg-primary/5">
+              <h3 className="text-xl font-semibold">Order Summary</h3>
+              <div className="flex justify-between">
+                <span>Research Focus:</span>
+                <span>{disease.name}</span>
               </div>
-
-              <div className="flex justify-between items-center text-xl font-bold pt-4 border-t-2">
-                <span>Total Amount:</span>
-                <span className="text-primary text-2xl">
-                  ${disease.plans.find((p) => p.duration === selectedPlan)?.price}
+              <div className="flex justify-between">
+                <span>Plan:</span>
+                <span>
+                  {selectedPlan.intervalCount === 1
+                    ? ""
+                    : `${selectedPlan.intervalCount} `}
+                  {selectedPlan.interval === "year"
+                    ? "Year"
+                    : selectedPlan.interval === "month" &&
+                      selectedPlan.intervalCount === 6
+                    ? "Months"
+                    : "Month"}
                 </span>
               </div>
-
-              <Button className="w-full" size="lg" onClick={handleProceedToPayment}>
-                Proceed to Payment
+              <div className="flex justify-between">
+                <span>Total:</span>
+                <span className="font-bold text-primary">
+                  {formatCurrency(selectedPlan.price[currency].price)}
+                </span>
+              </div>
+              <Button
+                className="w-full mt-4"
+                onClick={handleProceedToPayment}
+                disabled={isProcessing}
+              >
+                {isProcessing ? "Processing..." : "Proceed to Payment"}
               </Button>
             </Card>
           )}

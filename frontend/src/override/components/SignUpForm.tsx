@@ -2,10 +2,11 @@ import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
 import { Button } from "@/components/ui/button";
-import { toast } from "@override/components/ui/toaster";
-import { apiClient } from "@/api/apiClient";
+import { toast } from "@/override/components/ui/toaster";
 import { Dispatch, SetStateAction } from "react";
-import { TextField } from "@override/components/ui/textfield";
+import { TextField } from "@/override/components/ui/textfield";
+import api from "@/override/api/apiClient";
+import { SIGNUP_ENDPOINT } from "@/override/lib/constants";
 
 // Yup schema for signup validation
 const signupSchema = yup.object().shape({
@@ -46,6 +47,15 @@ interface SignupFormData {
   password: string;
 }
 
+interface SignupResponse {
+  message: string;
+  user?: {
+    id: string;
+    email: string;
+    name: string;
+  };
+}
+
 interface SignupFormProps {
   setIsLogin: Dispatch<SetStateAction<boolean>>;
 }
@@ -55,18 +65,17 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-    reset,
   } = useForm<SignupFormData>({
     resolver: yupResolver(signupSchema),
   });
 
   const onSubmit = async (data: SignupFormData) => {
     try {
-      const response = await apiClient.signup(
-        data.email,
-        data.password,
-        data.name
+      const response: SignupResponse = await api.post<SignupResponse>(
+        `${SIGNUP_ENDPOINT}`,
+        data
       );
+      
       toast.success(response.message || "Account created successfully!");
       setIsLogin(true);
     } catch (err: any) {
