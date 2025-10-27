@@ -10,8 +10,8 @@ import Thread from "pages/Thread";
 import Dashboard from "@override/pages/Dashboard";
 import Plans from "@override/pages/Plans";
 import Chatbot from "@override/pages/Chatbot";
-import Success from "./override/pages/Success";
-import { Cancel } from "@radix-ui/react-alert-dialog";
+import Success from "@override/pages/Success";
+import Cancel  from "@override/pages/Cancel";
 
 export const router = createBrowserRouter(
   [
@@ -60,11 +60,11 @@ export const router = createBrowserRouter(
       element: <Navigate replace to="/" />,
     },
     {
-      path: "/success",
+      path: "/stripe-payment/success",
       element: <Success />,
     },
     {
-      path: "/cancel",
+      path: "/stripe-payment/cancel",
       element: <Cancel />,
     },
   ],

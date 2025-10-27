@@ -26,4 +26,4 @@ async def auth_callback(username: str, password: str):
 
 @cl.on_chat_start
 async def on_chat_start():
-    await cl.Message(content="👋 Welcome back! Your chat is stored in PostgreSQL.").send()
+    await cl.Message(content="👋 Welcome back!.").send()

@@ -3,9 +3,10 @@ import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
 import { Button } from "@/components/ui/button";
 import { toast } from "@override/components/ui/toaster";
-import { apiClient } from "@/api/apiClient";
 import { Dispatch, SetStateAction } from "react";
 import { TextField } from "@override/components/ui/textfield";
+import api from "../api/apiClient";
+import { SIGNUP_ENDPOINT } from "../lib/constants";
 
 // Yup schema for signup validation
 const signupSchema = yup.object().shape({
@@ -46,6 +47,15 @@ interface SignupFormData {
   password: string;
 }
 
+interface SignupResponse {
+  message: string;
+  user?: {
+    id: string;
+    email: string;
+    name: string;
+  };
+}
+
 interface SignupFormProps {
   setIsLogin: Dispatch<SetStateAction<boolean>>;
 }
@@ -55,15 +65,41 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-    reset,
   } = useForm<SignupFormData>({
     resolver: yupResolver(signupSchema),
   });
 
   const onSubmit = async (data: SignupFormData) => {
-    const response = await apiClient.signup(data.email, data.password, data.name);
-  toast.success(response.message || "Account created successfully!");
-  setIsLogin(true);
+    try {
+      const response: SignupResponse = await api.post<SignupResponse>(
+        `${SIGNUP_ENDPOINT}`,
+        data
+      );
+      
+      toast.success(response.message || "Account created successfully!");
+      setIsLogin(true);
+    } catch (err: any) {
+      console.error("Signup error:", err);
+
+      let message = "Signup failed. Please try again.";
+
+      // Handle different types of errors
+      if (err.name === "TypeError" && err.message.includes("fetch")) {
+        message =
+          "Unable to connect to server. Please check your connection and try again.";
+      } else if (err.message?.includes("User already exists")) {
+        message = "An account with this email already exists.";
+      } else if (err.message?.includes("400")) {
+        message =
+          "Invalid signup data. Please check your information and try again.";
+      } else if (err.message?.includes("500")) {
+        message = "Server error. Please try again later.";
+      } else if (typeof err?.message === "string" && err.message.length) {
+        message = err.message;
+      }
+
+      toast.error(message);
+    }
   };
 
   return (
@@ -91,6 +127,7 @@ export const SignupForm = ({ setIsLogin }: SignupFormProps) => {
         placeholder="••••••••"
         register={register("password")}
         error={errors.password}
+        showPasswordToggle={true}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
         {isSubmitting ? "Signing Up..." : "Sign Up"}

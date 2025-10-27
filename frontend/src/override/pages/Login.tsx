@@ -126,15 +126,29 @@ export default function Login() {
         )}
 
         <div className="text-center text-sm">
-          <button
-            type="button"
-            onClick={() => setIsLogin(!isLogin)}
-            className="text-primary hover:underline"
-          >
-            {isLogin
-              ? "Don't have an account? Sign up"
-              : "Already have an account? Sign in"}
-          </button>
+          {isLogin ? (
+            <span>
+              Don't have an account?{" "}
+              <button
+                type="button"
+                onClick={() => setIsLogin(false)}
+                className="text-primary hover:underline font-medium"
+              >
+                Sign up
+              </button>
+            </span>
+          ) : (
+            <span>
+              Already have an account?{" "}
+              <button
+                type="button"
+                onClick={() => setIsLogin(true)}
+                className="text-primary hover:underline font-medium"
+              >
+                Sign in
+              </button>
+            </span>
+          )}
         </div>
       </Card>
     </div>

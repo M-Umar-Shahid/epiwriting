@@ -6,35 +6,17 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Search, LogOut } from "lucide-react";
 import { useAuth } from "@chainlit/react-client";
-
-interface PriceDetail {
-  price: string;
-  stripePriceId: string;
-}
-
-interface CurrencyPrice {
-  usd?: PriceDetail;
-  brl?: PriceDetail;
-}
-
-interface Plan {
-  interval: string;
-  intervalCount: number;
-  price: CurrencyPrice;
-}
-
-interface Disease {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  plans: Plan[];
-}
+import api from "../api/apiClient";
+import { IDisease } from "../types/disease";
+import { ISubscription } from "../types/plan";
+import { useUserLocationCurrency } from "../hooks/useUserLocationCurrency";
+import { DISEASES_ENDPOINT, STRIPE_USER_SUBSCRIPTIONS } from "../lib/constants";
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
-  const [diseases, setDiseases] = useState<Disease[]>([]);
+  const { currency, loading: locationLoading } = useUserLocationCurrency();
+  const [diseases, setDiseases] = useState<IDisease[]>([]);
   const [activePlans, setActivePlans] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -51,37 +33,38 @@ const Dashboard = () => {
     "Cancer",
   ];
 
-  // ✅ Fetch all diseases
   useEffect(() => {
     const fetchDiseases = async () => {
       try {
-        const response = await fetch("http://localhost:8001/api/v1/diseases");
-        if (!response.ok) throw new Error("Failed to fetch diseases");
-        const data = await response.json();
+        const data: IDisease[] = await api.get<IDisease[]>(
+          `${DISEASES_ENDPOINT}`
+        );
         setDiseases(data);
+        setError(null);
       } catch (err: any) {
         setError(err.message);
+      } finally {
+        setLoading(false);
       }
     };
     fetchDiseases();
   }, []);
 
-  // ✅ Fetch user’s active subscriptions
   useEffect(() => {
     const fetchSubscriptions = async () => {
       if (!user?.identifier) return;
       try {
-        const response = await fetch(
-          `http://localhost:8001/api/stripe/user-subscriptions?email=${user.identifier}`
+        const data: ISubscription[] = await api.get<ISubscription[]>(
+          `${STRIPE_USER_SUBSCRIPTIONS}?email=${encodeURIComponent(
+            user.identifier
+          )}`
         );
-        if (!response.ok) throw new Error("Failed to fetch subscriptions");
-        const data = await response.json();
-        const activeIds = data.map((s: any) => s.diseaseId);
+        const activeIds = data.map(
+          (subscription: ISubscription) => subscription.diseaseId
+        );
         setActivePlans(activeIds);
       } catch (err: any) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+        console.error("Failed to fetch subscriptions:", err);
       }
     };
     fetchSubscriptions();
@@ -100,10 +83,12 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  if (loading)
+  if (loading || locationLoading)
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <p className="text-muted-foreground text-lg">Loading diseases...</p>
+        <p className="text-muted-foreground text-lg">
+          Loading diseases and detecting your region...
+        </p>
       </div>
     );
 
@@ -129,9 +114,12 @@ const Dashboard = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="mb-8 space-y-4">
           <div>
-            <h2 className="text-3xl font-bold mb-2">Select Your Research Focus</h2>
+            <h2 className="text-3xl font-bold mb-2">
+              Select Your Research Focus
+            </h2>
             <p className="text-muted-foreground">
-              Choose a disease area to access AI-powered insights from real-world health data
+              Choose a disease area to access AI-powered insights from
+              real-world health data
             </p>
           </div>
 
@@ -166,9 +154,11 @@ const Dashboard = () => {
                 (p) => p.interval === "month" && p.intervalCount === 1
               ) || disease.plans[0];
 
-            const monthlyUSD = monthlyPlan?.price?.usd?.price
-              ? parseFloat(monthlyPlan.price.usd.price)
+            const monthlyPrice = monthlyPlan?.price?.[currency]?.price
+              ? parseFloat(monthlyPlan.price[currency].price)
               : 0;
+
+            const currencySymbol = currency === "brl" ? "R$" : "$";
 
             const isActive = activePlans.includes(disease.id);
 
@@ -187,7 +177,9 @@ const Dashboard = () => {
                     {disease.name}
                   </h3>
                   {isActive && (
-                    <Badge className="bg-green-500 text-white">Active Plan</Badge>
+                    <Badge className="bg-green-500 text-white">
+                      Active Plan
+                    </Badge>
                   )}
                 </div>
 
@@ -199,9 +191,12 @@ const Dashboard = () => {
                   <div className="flex items-center justify-between">
                     <Badge variant="outline">{disease.category}</Badge>
                     <div className="text-right">
-                      <div className="text-sm text-muted-foreground">Starting at</div>
+                      <div className="text-sm text-muted-foreground">
+                        Starting at
+                      </div>
                       <div className="text-lg font-bold text-primary">
-                        ${monthlyUSD.toFixed(2)}/mo
+                        {currencySymbol}
+                        {monthlyPrice.toFixed(2)}/mo
                       </div>
                     </div>
                   </div>
