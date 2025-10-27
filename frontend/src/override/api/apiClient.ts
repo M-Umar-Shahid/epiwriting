@@ -8,7 +8,7 @@ class Api {
     private async handleResponse<T>(response: Response): Promise<T> {
       const data = await response.json();
       if (!response.ok) {
-        const errorMessage = data.detail || `HTTP error! status: ${response.status}`;
+        const errorMessage = data.detail || `Something Went Wrong`;
         throw new Error(errorMessage);
       }
       return data;

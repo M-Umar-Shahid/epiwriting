@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Currency } from "@/override/types/enums";
 
 interface UserLocation {
   country: string | null;
@@ -9,7 +10,7 @@ interface UserLocation {
 
 export function useUserLocationCurrency(): UserLocation {
   const [country, setCountry] = useState<string | null>(null);
-  const [currency, setCurrency] = useState<"usd" | "brl">("usd");
+  const [currency, setCurrency] = useState<Currency>(Currency.USD);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,9 +61,9 @@ export function useUserLocationCurrency(): UserLocation {
         
         // Set currency
         if (["BR", "BRA"].includes(detectedCountry)) {
-          setCurrency("brl");
+          setCurrency(Currency.BRL);
         } else {
-          setCurrency("usd");
+          setCurrency(Currency.USD);
         }
 
       } catch (err: any) {
@@ -73,10 +74,10 @@ export function useUserLocationCurrency(): UserLocation {
         const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         
         if (lang.includes("pt-br") || timezone.includes("Brazil")) {
-          setCurrency("brl");
+          setCurrency(Currency.BRL);
           setCountry("BR");
         } else {
-          setCurrency("usd");
+          setCurrency(Currency.USD);
           setCountry("US");
         }
         

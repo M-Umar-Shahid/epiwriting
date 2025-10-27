@@ -5,13 +5,13 @@ import AuthCallback from "pages/AuthCallback";
 import Element from "pages/Element";
 import Env from "pages/Env";
 import Home from "pages/Home";
-import Login from "@override/pages/Login";
+import Login from "@/override/pages/Login";
 import Thread from "pages/Thread";
-import Dashboard from "@override/pages/Dashboard";
-import Plans from "@override/pages/Plans";
-import Chatbot from "@override/pages/Chatbot";
-import Success from "@override/pages/Success";
-import Cancel  from "@override/pages/Cancel";
+import Dashboard from "@/override/pages/Dashboard";
+import Plans from "@/override/pages/Plans";
+import Chatbot from "@/override/pages/Chatbot";
+import Success from "@/override/pages/Success";
+import Cancel  from "@/override/pages/Cancel";
 
 export const router = createBrowserRouter(
   [
@@ -57,7 +57,7 @@ export const router = createBrowserRouter(
     },
     {
       path: "*",
-      element: <Navigate replace to="/" />,
+      element: <Navigate replace to="/dashboard" />,
     },
     {
       path: "/stripe-payment/success",

@@ -6,11 +6,13 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Search, LogOut } from "lucide-react";
 import { useAuth } from "@chainlit/react-client";
-import api from "../api/apiClient";
-import { IDisease } from "../types/disease";
-import { ISubscription } from "../types/plan";
-import { useUserLocationCurrency } from "../hooks/useUserLocationCurrency";
-import { DISEASES_ENDPOINT, STRIPE_USER_SUBSCRIPTIONS } from "../lib/constants";
+import api from "@/override/api/apiClient";
+import { IDisease } from "@/override/types/disease";
+import { ISubscription } from "@/override/types/plan";
+import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
+import { DISEASES_ENDPOINT, STRIPE_USER_SUBSCRIPTIONS } from "@/override/lib/constants";
+import { Interval,Currency } from "@/override/types/enums";
+import Loader from "@/override/components/ui/Loader";
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -83,14 +85,8 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  if (loading || locationLoading)
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p className="text-muted-foreground text-lg">
-          Loading diseases and detecting your region...
-        </p>
-      </div>
-    );
+  if (loading || locationLoading) return <Loader message="Detecting your region..." />;
+
 
   if (error)
     return (
@@ -150,15 +146,17 @@ const Dashboard = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredDiseases.map((disease) => {
             const monthlyPlan =
-              disease.plans.find(
-                (p) => p.interval === "month" && p.intervalCount === 1
-              ) || disease.plans[0];
+            disease.plans.find(
+              (p) => p.interval === Interval.MONTH && p.intervalCount === 1
+            ) || disease.plans[0];
+          
+            const currencySymbol = currency === Currency.BRL ? "R$" : "$";
+          
 
             const monthlyPrice = monthlyPlan?.price?.[currency]?.price
               ? parseFloat(monthlyPlan.price[currency].price)
               : 0;
 
-            const currencySymbol = currency === "brl" ? "R$" : "$";
 
             const isActive = activePlans.includes(disease.id);
 

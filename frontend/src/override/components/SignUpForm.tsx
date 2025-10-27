@@ -2,11 +2,11 @@ import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
 import { Button } from "@/components/ui/button";
-import { toast } from "@override/components/ui/toaster";
+import { toast } from "@/override/components/ui/toaster";
 import { Dispatch, SetStateAction } from "react";
-import { TextField } from "@override/components/ui/textfield";
-import api from "../api/apiClient";
-import { SIGNUP_ENDPOINT } from "../lib/constants";
+import { TextField } from "@/override/components/ui/textfield";
+import api from "@/override/api/apiClient";
+import { SIGNUP_ENDPOINT } from "@/override/lib/constants";
 
 // Yup schema for signup validation
 const signupSchema = yup.object().shape({

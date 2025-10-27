@@ -1,17 +1,18 @@
-// components/Plans.tsx
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Check } from "lucide-react";
-import { toast } from "@override/components/ui/toaster";
+import { toast } from "@/override/components/ui/toaster";
 import { useAuth } from "@chainlit/react-client";
-import api from "../api/apiClient";
-import { ICheckoutResponse, IDisease } from "../types/disease";
-import { IPlan } from "../types/plan";
-import { PLANS_ENDPOINT, STRIPE_CHECKOUT_ENDPOINT } from "../lib/constants";
-import { useUserLocationCurrency } from "../hooks/useUserLocationCurrency";
+import api from "@/override/api/apiClient";
+import { ICheckoutResponse, IDisease } from "@/override/types/disease";
+import { IPlan } from "@/override/types/plan";
+import { PLANS_ENDPOINT, STRIPE_CHECKOUT_ENDPOINT } from "@/override/lib/constants";
+import { Currency, Interval } from "@/override/types/enums";
+import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
+import Loader from "@/override/components/ui/Loader";
 
 const Plans = () => {
   const { user } = useAuth();
@@ -31,7 +32,6 @@ const Plans = () => {
         );
         setDisease(diseaseData);
       } catch (error) {
-        console.error("Failed to fetch disease:", error);
         toast.error("Failed to load disease information");
       } finally {
         setLoading(false);
@@ -92,28 +92,23 @@ const Plans = () => {
     }
   };
 
-  // Sort plans in correct order: Monthly -> 6-Month -> Yearly
   const sortedPlans = disease?.plans
     ? [...disease.plans].sort((a, b) => {
-        if (a.interval === "month" && a.intervalCount === 1) return -1;
-        if (b.interval === "month" && b.intervalCount === 1) return 1;
+        if (a.interval === Interval.MONTH && a.intervalCount === 1) return -1;
+        if (b.interval === Interval.MONTH && b.intervalCount === 1) return 1;
 
-        if (a.interval === "month" && a.intervalCount === 6) return -1;
-        if (b.interval === "month" && b.intervalCount === 6) return 1;
+        if (a.interval === Interval.MONTH && a.intervalCount === 6) return -1;
+        if (b.interval === Interval.MONTH && b.intervalCount === 6) return 1;
 
-        if (a.interval === "year") return 1;
-        if (b.interval === "year") return -1;
+        if (a.interval === Interval.YEAR) return 1;
+        if (b.interval === Interval.YEAR) return -1;
 
         return 0;
       })
     : [];
 
-  if (loading || locationLoading)
-    return (
-      <div className="text-center py-20 text-muted-foreground">
-        Loading plans and detecting your region...
-      </div>
-    );
+  if (loading || locationLoading) return <Loader message="Detecting your region..." />;
+  
   if (!disease)
     return (
       <div className="text-center py-20 text-red-500">Disease not found.</div>
@@ -150,9 +145,9 @@ const Plans = () => {
             {sortedPlans.map((plan) => {
               const price = plan.price[currency];
               const label =
-                plan.interval === "year"
+                plan.interval === Interval.YEAR
                   ? "Yearly"
-                  : plan.interval === "month" && plan.intervalCount === 6
+                  : plan.interval === Interval.MONTH && plan.intervalCount === 6
                   ? "6-Month"
                   : "Monthly";
 
@@ -166,9 +161,9 @@ const Plans = () => {
                   : parseFloat(price.price);
 
               const billingNote =
-                plan.interval === "year"
+                plan.interval === Interval.YEAR
                   ? `Billed annually (${formatCurrency(price.price)} total)`
-                  : plan.interval === "month" && plan.intervalCount === 6
+                  : plan.interval === Interval.MONTH && plan.intervalCount === 6
                   ? `Billed every 6 months (${formatCurrency(
                       price.price
                     )} total)`

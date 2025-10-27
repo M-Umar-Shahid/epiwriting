@@ -1,13 +1,11 @@
 
+import { Currency, Interval } from "@/override/types/enums";
+
 export interface IPlan {
-  interval: string;
+  interval: Interval;
   intervalCount: number;
   price: {
-    usd: {
-      price: string;
-      stripePriceId: string;
-    };
-    brl: {
+    [key in Currency]: {
       price: string;
       stripePriceId: string;
     };

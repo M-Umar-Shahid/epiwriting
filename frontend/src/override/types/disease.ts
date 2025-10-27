@@ -1,23 +1,15 @@
+import { IPlan } from "@/override/types/plan";
+
 export interface IPriceDetail {
     price: string;
     stripePriceId: string;
   }
-  
-  export interface Plan {
-    interval: string;
-    intervalCount: number;
-    price: {
-      usd: IPriceDetail;
-      brl: IPriceDetail;
-    };
-  }
-  
   export interface IDisease {
     id: string;
     name: string;
     description: string;
     category: string;
-    plans: Plan[];
+    plans: IPlan[];
   }
   
   export interface ICheckoutRequest {
