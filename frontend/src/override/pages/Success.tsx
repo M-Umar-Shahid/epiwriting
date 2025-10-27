@@ -14,7 +14,7 @@ const Success = () => {
   // Auto-redirect after 5 seconds
   useEffect(() => {
     if (countdown === 0) {
-      navigate("/dashboard");
+      navigate("/chatbot");
       return;
     }
 

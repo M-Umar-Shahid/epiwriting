@@ -10,8 +10,11 @@ import api from "@/override/api/apiClient";
 import { IDisease } from "@/override/types/disease";
 import { ISubscription } from "@/override/types/plan";
 import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
-import { DISEASES_ENDPOINT, STRIPE_USER_SUBSCRIPTIONS } from "@/override/lib/constants";
-import { Interval,Currency } from "@/override/types/enums";
+import {
+  DISEASES_ENDPOINT,
+  STRIPE_USER_SUBSCRIPTIONS,
+} from "@/override/lib/constants";
+import { Interval, Currency } from "@/override/types/enums";
 import Loader from "@/override/components/ui/Loader";
 
 const Dashboard = () => {
@@ -19,7 +22,7 @@ const Dashboard = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const { currency, loading: locationLoading } = useUserLocationCurrency();
   const [diseases, setDiseases] = useState<IDisease[]>([]);
-  const [activePlans, setActivePlans] = useState<string[]>([]);
+  const [activePlans, setActivePlans] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,10 +64,13 @@ const Dashboard = () => {
             user.identifier
           )}`
         );
-        const activeIds = data.map(
-          (subscription: ISubscription) => subscription.diseaseId
-        );
-        setActivePlans(activeIds);
+
+        // Store diseaseId + displayStatus
+        const activeMap: Record<string, string> = {};
+        data.forEach((subscription: ISubscription) => {
+          activeMap[subscription.diseaseId] = subscription.status;
+        });
+        setActivePlans(activeMap);
       } catch (err: any) {
         console.error("Failed to fetch subscriptions:", err);
       }
@@ -85,8 +91,8 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  if (loading || locationLoading) return <Loader message="Detecting your region..." />;
-
+  if (loading || locationLoading)
+    return <Loader message="Detecting your region..." />;
 
   if (error)
     return (
@@ -146,19 +152,18 @@ const Dashboard = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredDiseases.map((disease) => {
             const monthlyPlan =
-            disease.plans.find(
-              (p) => p.interval === Interval.MONTH && p.intervalCount === 1
-            ) || disease.plans[0];
-          
+              disease.plans.find(
+                (p) => p.interval === Interval.MONTH && p.intervalCount === 1
+              ) || disease.plans[0];
+
             const currencySymbol = currency === Currency.BRL ? "R$" : "$";
-          
 
             const monthlyPrice = monthlyPlan?.price?.[currency]?.price
               ? parseFloat(monthlyPlan.price[currency].price)
               : 0;
 
-
-            const isActive = activePlans.includes(disease.id);
+            const status = activePlans[disease.id];
+            const isActive = status === "active" || status === "renewing_soon";
 
             return (
               <Card
@@ -166,7 +171,7 @@ const Dashboard = () => {
                 className={`group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer`}
                 onClick={() =>
                   isActive
-                    ? navigate(`/chatbot/${disease.id}`)
+                    ? navigate(`/chatbot`)
                     : navigate(`/plans/${disease.id}`)
                 }
               >
@@ -174,9 +179,15 @@ const Dashboard = () => {
                   <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
                     {disease.name}
                   </h3>
-                  {isActive && (
+                  {activePlans[disease.id] === "active" && (
                     <Badge className="bg-green-500 text-white">
                       Active Plan
+                    </Badge>
+                  )}
+
+                  {activePlans[disease.id] === "renewing_soon" && (
+                    <Badge className="bg-yellow-500 text-white">
+                      Renewing Soon
                     </Badge>
                   )}
                 </div>

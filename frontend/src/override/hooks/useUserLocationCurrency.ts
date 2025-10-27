@@ -17,7 +17,6 @@ export function useUserLocationCurrency(): UserLocation {
   useEffect(() => {
     const detectLocation = async () => {
       try {
-        // ✅ Use multiple reliable free APIs with fallbacks
         const apis = [
           {
             url: "https://api.ip.sb/geoip",
@@ -49,7 +48,7 @@ export function useUserLocationCurrency(): UserLocation {
             
             if (response.ok) {
               const data = await response.json();
-              detectedCountry = api.mapper(data) || "US";
+              detectedCountry = api.mapper(data);
               break; // Success, exit loop
             }
           } catch {
