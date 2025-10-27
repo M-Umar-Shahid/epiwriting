@@ -24,6 +24,7 @@ dataclasses-json==0.6.7
 Deprecated==1.2.18
 distro==1.9.0
 docstring_parser==0.17.0
+et_xmlfile==2.0.0
 fastapi==0.116.2
 filelock==3.20.0
 filetype==1.2.0
@@ -34,7 +35,7 @@ grpcio==1.75.1
 h11==0.16.0
 hf-xet==1.1.10
 httpcore==1.0.9
-httpx==0.28.1
+httpx==0.27.1
 httpx-sse==0.4.2
 huggingface-hub==0.35.3
 idna==3.10
@@ -53,6 +54,9 @@ monotonic==1.6
 multidict==6.7.0
 mypy_extensions==1.1.0
 nest-asyncio==1.6.0
+numpy==1.26.4
+openai==1.12.0
+openpyxl==3.1.2
 opentelemetry-api==1.37.0
 opentelemetry-exporter-otlp==1.37.0
 opentelemetry-exporter-otlp-proto-common==1.37.0
@@ -100,7 +104,11 @@ opentelemetry-semantic-conventions==0.58b0
 opentelemetry-semantic-conventions-ai==0.4.13
 opentelemetry-util-http==0.58b0
 packaging==25.0
+pandas==2.2.0
 passlib==1.7.4
+pinecone-client==5.0.1
+pinecone-plugin-inference==1.1.0
+pinecone-plugin-interface==0.0.7
 posthog==3.25.0
 propcache==0.4.1
 protobuf==6.32.1
@@ -108,11 +116,13 @@ pycparser==2.23
 pydantic==2.12.0
 pydantic-settings==2.11.0
 pydantic_core==2.41.1
+PyJWT==2.10.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.1.1
 python-engineio==4.12.3
 python-multipart==0.0.20
 python-socketio==5.14.1
+pytz==2025.2
 PyYAML==6.0.3
 referencing==0.36.2
 requests==2.32.5
@@ -131,6 +141,7 @@ traceloop-sdk==0.47.3
 typing-inspect==0.9.0
 typing-inspection==0.4.2
 typing_extensions==4.15.0
+tzdata==2025.2
 urllib3==2.5.0
 uvicorn==0.37.0
 watchfiles==0.24.0
