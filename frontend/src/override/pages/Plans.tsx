@@ -9,10 +9,14 @@ import { useAuth } from "@chainlit/react-client";
 import api from "@/override/api/apiClient";
 import { ICheckoutResponse, IDisease } from "@/override/types/disease";
 import { IPlan } from "@/override/types/plan";
-import { PLANS_ENDPOINT, STRIPE_CHECKOUT_ENDPOINT } from "@/override/lib/constants";
+import {
+  PLANS_ENDPOINT,
+  STRIPE_CHECKOUT_ENDPOINT,
+} from "@/override/lib/constants";
 import { Currency, Interval } from "@/override/types/enums";
 import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
 import Loader from "@/override/components/ui/Loader";
+import { useDelayedLoader } from "@/override/hooks/useDelayedLoader";
 
 const Plans = () => {
   const { user } = useAuth();
@@ -107,8 +111,11 @@ const Plans = () => {
       })
     : [];
 
-  if (loading || locationLoading) return <Loader message="Detecting your region..." />;
-  
+  const isDataLoaded = !loading && !locationLoading;
+  const showLoader = useDelayedLoader(isDataLoaded, 1000);
+
+  if (showLoader) return <Loader message="Fetching Plans..." />;
+
   if (!disease)
     return (
       <div className="text-center py-20 text-red-500">Disease not found.</div>

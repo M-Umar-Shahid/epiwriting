@@ -16,6 +16,7 @@ import {
 } from "@/override/lib/constants";
 import { Interval, Currency } from "@/override/types/enums";
 import Loader from "@/override/components/ui/Loader";
+import { useDelayedLoader } from "@/override/hooks/useDelayedLoader";
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -91,8 +92,10 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  if (loading || locationLoading)
-    return <Loader message="Detecting your region..." />;
+  const isDataLoaded = !loading && !locationLoading && !error;
+  const showLoader = useDelayedLoader(isDataLoaded, 1000);
+
+  if (showLoader) return <Loader message="Detecting your region..." />;
 
   if (error)
     return (
@@ -170,9 +173,7 @@ const Dashboard = () => {
                 key={disease.id}
                 className={`group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer`}
                 onClick={() =>
-                  isActive
-                    ? navigate(`/chatbot`)
-                    : navigate(`/plans/${disease.id}`)
+                  isActive ? navigate(`/`) : navigate(`/plans/${disease.id}`)
                 }
               >
                 <div className="flex items-start justify-between">
