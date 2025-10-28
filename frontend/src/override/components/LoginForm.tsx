@@ -2,8 +2,6 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/override/components/ui/textfield";
-import { toast } from "@override/components/ui/toaster";
-import { Eye, EyeOff } from "lucide-react";
 
 interface Props {
   error?: string;

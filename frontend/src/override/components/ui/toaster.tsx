@@ -1,6 +1,6 @@
 import { ToastContainer, toast, Slide } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { useTheme } from "@override/hooks/useTheme";
+import { useTheme } from "@/override/hooks/useTheme";
 
 export const Toaster = () => {
   const { theme = "system" } = useTheme?.() || {};

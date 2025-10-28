@@ -21,7 +21,6 @@
     "types": ["node"],
     "paths": {
       "@/*": ["./*"],
-      "@override/*": ["override/*"]
     }
   },
   "include": ["./src"],
