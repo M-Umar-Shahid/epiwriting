@@ -13,6 +13,17 @@ export interface IPlan {
 }
 
 export interface ISubscription {
-    diseaseId: string;
-    status: 'active' | 'canceled' | 'past_due' | 'incomplete' | 'incomplete_expired' | 'trialing' | 'unpaid';
-  }
+  diseaseId: string;
+  diseaseName: string;
+  status:
+    | 'active'
+    | 'canceled'
+    | 'past_due'
+    | 'incomplete'
+    | 'incomplete_expired'
+    | 'trialing'
+    | 'unpaid'
+    | 'renewing_soon'; 
+  startDate: string; 
+  endDate: string; 
+}

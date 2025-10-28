@@ -23,7 +23,7 @@ const Dashboard = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const { currency, loading: locationLoading } = useUserLocationCurrency();
   const [diseases, setDiseases] = useState<IDisease[]>([]);
-  const [activePlans, setActivePlans] = useState<Record<string, string>>({});
+  const [subscriptions, setSubscriptions] = useState<ISubscription[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,9 +42,7 @@ const Dashboard = () => {
   useEffect(() => {
     const fetchDiseases = async () => {
       try {
-        const data: IDisease[] = await api.get<IDisease[]>(
-          `${DISEASES_ENDPOINT}`
-        );
+        const data: IDisease[] = await api.get<IDisease[]>(DISEASES_ENDPOINT);
         setDiseases(data);
         setError(null);
       } catch (err: any) {
@@ -66,12 +64,23 @@ const Dashboard = () => {
           )}`
         );
 
-        // Store diseaseId + displayStatus
-        const activeMap: Record<string, string> = {};
-        data.forEach((subscription: ISubscription) => {
-          activeMap[subscription.diseaseId] = subscription.status;
+        const enhanced = data.map((sub) => {
+          const end = new Date(sub.endDate);
+          const now = new Date();
+          const daysLeft = Math.ceil(
+            (end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+          );
+
+          // Mark as renewing_soon if <= 7 days
+          const status =
+            sub.status === "active" && daysLeft <= 7
+              ? "renewing_soon"
+              : sub.status;
+
+          return { ...sub, status };
         });
-        setActivePlans(activeMap);
+
+        setSubscriptions(enhanced);
       } catch (err: any) {
         console.error("Failed to fetch subscriptions:", err);
       }
@@ -79,9 +88,7 @@ const Dashboard = () => {
     fetchSubscriptions();
   }, [user]);
 
-  const handleLogout = () => {
-    logout(true);
-  };
+  const handleLogout = () => logout(true);
 
   const filteredDiseases = diseases.filter((disease) => {
     const matchesSearch = disease.name
@@ -103,6 +110,9 @@ const Dashboard = () => {
         <p className="text-destructive text-lg">Error: {error}</p>
       </div>
     );
+
+  const getSubscription = (diseaseId: string) =>
+    subscriptions.find((sub) => sub.diseaseId === diseaseId);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5">
@@ -160,33 +170,33 @@ const Dashboard = () => {
               ) || disease.plans[0];
 
             const currencySymbol = currency === Currency.BRL ? "R$" : "$";
-
             const monthlyPrice = monthlyPlan?.price?.[currency]?.price
               ? parseFloat(monthlyPlan.price[currency].price)
               : 0;
 
-            const status = activePlans[disease.id];
-            const isActive = status === "active" || status === "renewing_soon";
+            const subscription = getSubscription(disease.id);
+            const isActive = subscription?.status === "active";
+            const isRenewingSoon = subscription?.status === "renewing_soon";
 
             return (
               <Card
                 key={disease.id}
-                className={`group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer`}
+                className="group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer"
                 onClick={() =>
-                  isActive ? navigate(`/`) : navigate(`/plans/${disease.id}`)
+                  isActive || isRenewingSoon
+                    ? navigate(`/`)
+                    : navigate(`/plans/${disease.id}`)
                 }
               >
                 <div className="flex items-start justify-between">
                   <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
                     {disease.name}
                   </h3>
-                  {activePlans[disease.id] === "active" && (
-                    <Badge className="bg-green-500 text-white">
-                      Active Plan
-                    </Badge>
-                  )}
 
-                  {activePlans[disease.id] === "renewing_soon" && (
+                  {isActive && (
+                    <Badge className="bg-green-500 text-white">Active</Badge>
+                  )}
+                  {isRenewingSoon && (
                     <Badge className="bg-yellow-500 text-white">
                       Renewing Soon
                     </Badge>
@@ -210,12 +220,15 @@ const Dashboard = () => {
                       </div>
                     </div>
                   </div>
+
                   <Button
                     variant="ghost"
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
                   >
-                    {isActive ? "Open Chatbot →" : "View Plans →"}
+                    {isActive || isRenewingSoon
+                      ? "Open Chatbot →"
+                      : "View Plans →"}
                   </Button>
                 </div>
               </Card>

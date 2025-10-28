@@ -5,4 +5,4 @@ export const DISEASES_ENDPOINT = `${BASE_URL}/api/v1/diseases`;
 export const PLANS_ENDPOINT = `${BASE_URL}/api/v1/plans`;
 export const STRIPE_CHECKOUT_ENDPOINT = `${BASE_URL}/api/stripe/checkout`;
 export const STRIPE_USER_SUBSCRIPTIONS = `${BASE_URL}/api/stripe/user-subscriptions`;
-// export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/stripe/cancel-subscription`;
+export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/stripe/cancel-subscription`;
