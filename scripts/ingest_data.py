@@ -5,6 +5,7 @@ Processes JSON/Excel files and creates embeddings for disease data
 Usage:
     python scripts/ingest_data.py --file data/epilepsy.json
     python scripts/ingest_data.py --file data/epilepsy.xlsx --disease Epilepsia
+    python scripts/ingest_data.py --file data/epilepsy.json --limit 900 --rows-per-embedding 1
 """
 
 import sys
@@ -12,7 +13,7 @@ import os
 import json
 import argparse
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from tqdm import tqdm
 import pandas as pd
 
@@ -80,7 +81,9 @@ def normalize_key(key: str) -> str:
 def process_and_ingest(
     data: Dict[str, List[Dict[str, Any]]],
     batch_size: int = 50,
-    rows_per_embedding: int = 10
+    rows_per_embedding: int = 10,
+    limit_rows: Optional[int] = None,
+    namespace: Optional[str] = None
 ):
     """
     Process data and ingest into Pinecone
@@ -89,19 +92,31 @@ def process_and_ingest(
         data: Dictionary with disease names and rows
         batch_size: Number of embeddings to create in one batch
         rows_per_embedding: Number of rows to combine into one embedding
+        limit_rows: Optional limit on number of rows to process (for testing)
+        namespace: Optional Pinecone namespace (default: epilespy_hospitalizations)
     """
     total_rows = sum(len(rows) for rows in data.values())
+    
+    # Apply limit if specified
+    if limit_rows is not None:
+        total_rows = min(total_rows, limit_rows)
+        print(f"\n⚠️  Limiting ingestion to {limit_rows} rows (out of {sum(len(rows) for rows in data.values())} total)")
+    
     print(f"\nProcessing {total_rows} total rows across {len(data)} disease(s)...")
     print(f"Using {rows_per_embedding} rows per embedding")
     
     for disease, rows in data.items():
+        # Apply limit to rows if specified
+        if limit_rows is not None:
+            rows = rows[:limit_rows]
+            limit_rows = max(0, limit_rows - len(rows))  # Update remaining limit
         print(f"\n{'='*60}")
         print(f"Processing disease: {disease}")
         print(f"Total rows: {len(rows)}")
         print(f"{'='*60}\n")
         
         # Normalize disease name for namespace
-        namespace = disease.lower().replace(" ", "_")
+        final_namespace = "epilespy_outpatients_drug_distribution"
         
         # Process in batches
         all_vectors = []
@@ -131,12 +146,11 @@ def process_and_ingest(
             representative_metadata = pinecone_service.normalize_metadata(normalized_chunk[0], disease)
             
             # Add batch information to metadata
-            representative_metadata["batch_size"] = len(chunk_rows)
             representative_metadata["chunk_index"] = chunk_idx
-            representative_metadata["total_rows_in_chunk"] = len(chunk_rows)
+
             
             # Create unique ID for the chunk
-            chunk_id = f"{namespace}_chunk_{chunk_idx}_{hash(combined_text) % 1000000}"
+            chunk_id = f"{final_namespace}_chunk_{chunk_idx}_{hash(combined_text) % 1000000}"
             
             # Create vector
             vector = {
@@ -148,7 +162,7 @@ def process_and_ingest(
         
         # Upsert all vectors
         print(f"\nUpserting {len(all_vectors)} vectors to Pinecone...")
-        pinecone_service.upsert_vectors_batch(all_vectors, namespace=namespace)
+        pinecone_service.upsert_vectors_batch(all_vectors, namespace=final_namespace)
         print(f"✓ Successfully ingested {len(all_vectors)} embedding chunks for {disease}")
         print(f"  (representing {len(rows)} total rows)")
     
@@ -185,6 +199,16 @@ def main():
         default=10,
         help="Number of rows to combine into one embedding (default: 10)"
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help="Limit the number of rows to process (for testing/sampling)"
+    )
+    parser.add_argument(
+        "--namespace",
+        type=str,
+        help="Pinecone namespace to use (default: epilespy_hospitalizations)"
+    )
     
     args = parser.parse_args()
     
@@ -212,7 +236,13 @@ def main():
             sys.exit(1)
         
         # Process and ingest
-        process_and_ingest(data, batch_size=args.batch_size, rows_per_embedding=args.rows_per_embedding)
+        process_and_ingest(
+            data, 
+            batch_size=args.batch_size, 
+            rows_per_embedding=args.rows_per_embedding,
+            limit_rows=args.limit,
+            namespace=args.namespace
+        )
         
         print("\n✓ Ingestion completed successfully!")
         
