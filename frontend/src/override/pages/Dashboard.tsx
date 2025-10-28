@@ -16,6 +16,7 @@ import {
 } from "@/override/lib/constants";
 import { Interval, Currency } from "@/override/types/enums";
 import Loader from "@/override/components/ui/Loader";
+import { useDelayedLoader } from "../hooks/useDelayedLoader";
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -65,7 +66,6 @@ const Dashboard = () => {
           )}`
         );
 
-        // Store diseaseId + displayStatus
         const activeMap: Record<string, string> = {};
         data.forEach((subscription: ISubscription) => {
           activeMap[subscription.diseaseId] = subscription.status;
@@ -91,7 +91,10 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  if (loading || locationLoading)
+  const isDataLoaded = !loading && !locationLoading && !error;
+  const showLoader = useDelayedLoader(isDataLoaded, 1000);
+
+  if (showLoader)
     return <Loader message="Detecting your region..." />;
 
   if (error)
@@ -171,7 +174,7 @@ const Dashboard = () => {
                 className={`group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer`}
                 onClick={() =>
                   isActive
-                    ? navigate(`/chatbot`)
+                    ? navigate(`/`)
                     : navigate(`/plans/${disease.id}`)
                 }
               >

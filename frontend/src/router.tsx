@@ -9,11 +9,10 @@ import Login from "@/override/pages/Login";
 import Thread from "pages/Thread";
 import Dashboard from "@/override/pages/Dashboard";
 import Plans from "@/override/pages/Plans";
-import Chatbot from "@/override/pages/Chatbot";
 import Success from "@/override/pages/Success";
 import Cancel  from "@/override/pages/Cancel";
 
-export const router = createBrowserRouter(
+export const router : ReturnType<typeof createBrowserRouter> = createBrowserRouter(
   [
     {
       path: "/",
@@ -42,10 +41,6 @@ export const router = createBrowserRouter(
     {
       path: "/plans/:diseaseId",
       element: <Plans />,
-    },
-    {
-      path: "/chatbot",
-      element: <Chatbot />,
     },
     {
       path: "/auth/callback",
