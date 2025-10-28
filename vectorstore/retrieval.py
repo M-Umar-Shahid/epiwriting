@@ -293,6 +293,19 @@ class PineconeService:
             Dictionary with index statistics
         """
         return self.index.describe_index_stats()
+    
+    def get_all_namespaces(self) -> List[str]:
+        """
+        Get all namespaces in the index
+        
+        Returns:
+            List of namespace names
+        """
+        stats = self.get_index_stats()
+        # Extract namespaces from the stats
+        if 'namespaces' in stats:
+            return list(stats['namespaces'].keys())
+        return []
 
 
 # Note: Singleton instance is managed in __init__.py to avoid repeated initialization
