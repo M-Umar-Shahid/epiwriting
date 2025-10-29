@@ -1,4 +1,5 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8001";
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://49a61a42eb3c.ngrok-free.app";
 
 export const apiClient = {
   signup: async (email: string, password: string, name: string) => {
@@ -17,7 +18,7 @@ export const apiClient = {
       return res.json();
     } catch (error) {
       // Re-throw network errors as-is so they can be handled appropriately
-      if (error instanceof TypeError && error.message.includes('fetch')) {
+      if (error instanceof TypeError && error.message.includes("fetch")) {
         throw error;
       }
       // Re-throw other errors
