@@ -3,8 +3,8 @@ import getRouterBasename from "@/lib/router";
 import { ChainlitAPI } from "@chainlit/react-client";
 
 const devServer =
-  (import.meta.env.VITE_CHAINLIT_API_URL ||
-    "https://03b1134e9397.ngrok-free.app") + getRouterBasename();
+  (import.meta.env.VITE_API_URL || "https://49a61a42eb3c.ngrok-free.app") +
+  getRouterBasename();
 const url = import.meta.env.DEV
   ? devServer
   : window.origin + getRouterBasename();

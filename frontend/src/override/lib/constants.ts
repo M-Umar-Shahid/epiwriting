@@ -1,5 +1,5 @@
-export const BASE_URL = import.meta.env.VITE_API_URL;
-
+export const BASE_URL = "http://127.0.0.1:8001";
+console.log("BASE_URL", BASE_URL);
 export const SIGNUP_ENDPOINT = `${BASE_URL}/api/v1/auth/signup`;
 export const DISEASES_ENDPOINT = `${BASE_URL}/api/v1/diseases`;
 export const PLANS_ENDPOINT = `${BASE_URL}/api/v1/plans`;
