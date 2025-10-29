@@ -32,8 +32,6 @@ export default function CancelSubscriptionDialog({
         disease_id: diseaseId,
       });
 
-      toast.success("Subscription cancelled successfully!");
-
       onCancelled(diseaseId);
       onOpenChange(false);
     } catch (err) {
