@@ -196,3 +196,54 @@ def format_rag_context_message(context: str) -> str:
 
 [END OF KNOWLEDGE BASE CONTEXT]"""
 
+
+def get_image_generation_prompt(user_query: str, data_context: str = "", chat_history: str = "") -> str:
+    """
+    Generate a professional prompt for image generation (charts, tables, visualizations)
+    
+    Args:
+        user_query: User's original visualization request
+        data_context: Actual data from the knowledge base (if available)
+        chat_history: Previous conversation history (formatted as string)
+        
+    Returns:
+        Professional image generation prompt
+    """
+    # Build the prompt components
+    history_section = ""
+    if chat_history:
+        history_section = f"""Previous conversation context:
+{chat_history}
+
+---
+
+"""
+    
+    data_section = ""
+    if data_context:
+        # Extract key information without exposing technical details
+        data_section = f"""Available data to visualize:
+{data_context[:1500]}
+
+---
+
+"""
+    
+    # Core instructions for clean, professional visualizations
+    instructions = """Create a clean, professional visualization that:
+- Uses clear, readable fonts and labels
+- Includes a descriptive title
+- Has proper axis labels (if applicable)
+- Uses appropriate colors for medical/scientific context
+- Presents data in a clear, easy-to-understand format
+- Follows academic publication standards for medical research
+
+"""
+    
+    # Combine all components
+    final_prompt = f"""{history_section}{data_section}{instructions}User request: {user_query}
+
+Generate a high-quality chart, table, or visualization that directly addresses the request above."""
+    
+    return final_prompt
+

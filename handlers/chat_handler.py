@@ -5,7 +5,7 @@ Chat handler for Epiwriting application
 import chainlit as cl
 import asyncio
 from services.openai import get_openai_service
-from utils.prompts import get_system_instructions, format_rag_context_message
+from utils.prompts import get_system_instructions, format_rag_context_message, get_image_generation_prompt
 from utils.rag_utils import perform_rag_query, format_context_for_openai
 
 
@@ -209,10 +209,27 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
         print(f"Filters: {filters}")
         print("🎨"*40 + "\n")
         
-        # Build enhanced prompt for image generation
-        enhanced_prompt = query
+        # Format chat history for context
+        history_text = ""
+        if chat_history and len(chat_history) > 0:
+            history_messages = []
+            for msg in chat_history[:-1]:  # Exclude current message
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if role != "system" and content:
+                    history_messages.append(f"{role.capitalize()}: {content}")
+            
+            if history_messages:
+                history_text = "\n".join(history_messages)
         
-        # If RAG is needed, fetch data and include summary in prompt
+        print("\n" + "📝"*40)
+        print("📝 FORMATTING IMAGE PROMPT WITH CONTEXT")
+        print("📝"*40)
+        print(f"History messages: {len(history_text.split(chr(10))) if history_text else 0}")
+        print("📝"*40 + "\n")
+        
+        # Get data context if RAG is needed
+        data_context = ""
         if needs_rag:
             # Perform RAG query in thread to avoid blocking
             rag_results = await asyncio.to_thread(
@@ -221,17 +238,30 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
                 filter_dict=filters
             )
             if rag_results:
-                # Create a brief data summary to enhance the image prompt
-                data_summary = f"Generate a visualization based on epilepsy data from the Epiwriting knowledge base. "
-                data_summary += f"Context: {len(rag_results)} relevant data points found. "
-                enhanced_prompt = f"{data_summary}{query}"
+                # Format the actual data for the image prompt
+                data_context = format_context_for_openai(rag_results)
                 
                 print("\n" + "📊"*40)
-                print("📊 RAG DATA INCLUDED IN IMAGE PROMPT")
+                print("📊 RAG DATA RETRIEVED FOR IMAGE")
                 print("📊"*40)
                 print(f"Data points: {len(rag_results)}")
-                print(f"Enhanced prompt: {enhanced_prompt[:150]}...")
+                print(f"Context length: {len(data_context)} characters")
                 print("📊"*40 + "\n")
+        
+        # Build professional image generation prompt
+        enhanced_prompt = get_image_generation_prompt(
+            user_query=query,
+            data_context=data_context,
+            chat_history=history_text
+        )
+        
+        print("\n" + "✍️ "*40)
+        print("✍️  FINAL IMAGE PROMPT GENERATED")
+        print("✍️ "*40)
+        print(f"Total prompt length: {len(enhanced_prompt)} characters")
+        prompt_preview = enhanced_prompt[:300].replace("\n", " ") + "..." if len(enhanced_prompt) > 300 else enhanced_prompt.replace("\n", " ")
+        print(f"Prompt preview: {prompt_preview}")
+        print("✍️ "*40 + "\n")
         
         # Send initial message
         processing_msg = cl.Message(content="🎨 Generating visualization...")
