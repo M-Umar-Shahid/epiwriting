@@ -23,7 +23,9 @@ export interface ISubscription {
     | 'incomplete_expired'
     | 'trialing'
     | 'unpaid'
-    | 'renewing_soon'; 
-  startDate: string; 
-  endDate: string; 
+    | 'renewing_soon'
+    | 'cancelled_active'; 
+  currentPeriodStart: string; 
+  currentPeriodEnd: string; 
+  cancelAtPeriodEnd: boolean;
 }
