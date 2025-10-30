@@ -152,19 +152,119 @@ class OpenAIService:
             print("❌"*40 + "\n")
             return (True, None, False)  # Default to RAG without filters
     
-    def generate_image(self, prompt: str, size: str = "1024x1024") -> Optional[Dict[str, Any]]:
+    async def generate_chart_config(
+        self,
+        data_context: str,
+        user_query: str,
+        chat_history: Optional[str] = None
+    ) -> Optional[Dict]:
         """
-        Generate an image using OpenAI's image generation API
+        Ask GPT to turn raw RAG data + query into a Plotly JSON spec.
+        Uses gpt-4o-mini for fast, cheap chart configuration.
+        
+        Args:
+            data_context: Raw data from knowledge base
+            user_query: User's visualization request
+            chat_history: Previous conversation history (optional)
+            
+        Returns:
+            Dictionary with chart configuration or None on error
+        """
+        if not self.client:
+            return None
+        
+        prompt = f"""You are a data-visualisation expert.  
+Given the user query and the raw data below, output **only** a valid JSON object that
+describes ONE Plotly chart.
+
+User query: {user_query}
+Chat history (for context, ignore if empty):
+{chat_history or "None"}
+
+Raw data (CSV-like or JSON-like, you must extract numbers):
+{data_context[:8000]}
+
+--- INSTRUCTIONS ---
+* Choose the **best** chart type: "bar", "pie", "line", "scatter", "area", "heatmap", "choropleth"
+* Provide **exact** numbers – never hallucinate.
+* Return ONLY JSON, no markdown, no explanation.
+
+For bar, line, scatter, area, and PIE charts (ALWAYS use x_data and y_data):
+{{
+  "chart_type": "bar|pie|line|scatter|area",
+  "title": "Short descriptive title",
+  "x_data": ["label1", "label2", ...],          # strings (for PIE: slice names)
+  "y_data": [12, 34, ...],                     # numbers (for PIE: slice values)
+  "labels": {{"x": "X-axis label", "y": "Y-axis label"}}   # optional
+}}
+
+For heatmaps (when comparing two dimensions):
+{{
+  "chart_type": "heatmap",
+  "title": "Short descriptive title",
+  "x_data": ["col1", "col2", ...],             # column labels
+  "y_data": ["row1", "row2", ...],             # row labels  
+  "z_data": [[v11, v12, ...], [v21, v22, ...]], # 2D array of values
+  "labels": {{"x": "X-axis label", "y": "Y-axis label"}}
+}}
+
+For choropleth maps (geographic data by state/country):
+{{
+  "chart_type": "choropleth",
+  "title": "Short descriptive title",
+  "locations": ["SP", "RJ", "MG", ...],        # state/country codes
+  "values": [100, 200, 150, ...],              # values for each location
+  "locationmode": "Brazil"                     # "Brazil" or "USA-states"
+}}"""
+
+        try:
+            print("\n" + "📊"*40)
+            print("📊 GENERATING CHART CONFIG")
+            print("📊"*40)
+            print(f"User query: {user_query}")
+            print(f"Data context length: {len(data_context)} chars")
+            print("📊"*40 + "\n")
+            
+            resp = await self.client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                response_format={"type": "json_object"},
+            )
+            raw = resp.choices[0].message.content.strip()
+            
+            print("\n" + "✅"*40)
+            print("✅ CHART CONFIG GENERATED")
+            print("✅"*40)
+            print(f"Response: {raw[:200]}..." if len(raw) > 200 else raw)
+            print("✅"*40 + "\n")
+            
+            return json.loads(raw)
+        except Exception as e:
+            print(f"\n❌ Chart config error: {e}\n")
+            return None
+    
+    def generate_image(self, prompt: str, size: str = "1792x1024") -> Optional[Dict[str, Any]]:
+        """
+        Generate an image using OpenAI's image generation API with HD quality
         
         Args:
             prompt: Image generation prompt
-            size: Image size (default: 1024x1024)
+            size: Image size (default: 1792x1024 for HD)
             
         Returns:
             Dictionary with 'url' or 'content' (base64 bytes), or None if failed
         """
         if not self.image_client:
             return None
+        
+        # Enhanced prompt for better quality
+        enhanced_prompt = (
+            f"{prompt}\n"
+            "Create a **high-resolution, professional, clean** image. "
+            "Use **exact values** from the data above. "
+            "No artistic flair, no 3-D, white background, crisp text."
+        )
         
         try:
             print("\n" + "🎨"*40)
@@ -173,14 +273,17 @@ class OpenAIService:
             print(f"Prompt: {prompt[:200]}..." if len(prompt) > 200 else prompt)
             print(f"Size: {size}")
             print(f"Model: gpt-image-1")
+            print(f"Quality: High")
             print("🎨"*40 + "\n")
             
-            # Direct synchronous call
+            # Direct synchronous call with HD quality
             print("📞 Calling OpenAI Image API...")
             image_response = self.image_client.images.generate(
                 model="gpt-image-1",
-                prompt=prompt,
-                size=size
+                prompt=enhanced_prompt,
+                size=size,
+                quality="high",
+                n=1
             )
             
             print("✓ Image API call completed")
