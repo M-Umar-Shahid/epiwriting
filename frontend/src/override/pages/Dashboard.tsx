@@ -1,34 +1,45 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Search, LogOut } from "lucide-react";
 import { useAuth } from "@chainlit/react-client";
+
 import api from "@/override/api/apiClient";
-import { IDisease } from "@/override/types/disease";
-import { ISubscription } from "@/override/types/plan";
+import Loader from "@/override/components/ui/Loader";
+import CancelSubscriptionDialog from "@/override/components/CancelSubscriptionDialougue";
 import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
+import { useDelayedLoader } from "@/override/hooks/useDelayedLoader";
+
 import {
   DISEASES_ENDPOINT,
   STRIPE_USER_SUBSCRIPTIONS,
 } from "@/override/lib/constants";
+import { IDisease } from "@/override/types/disease";
+import { ISubscription } from "@/override/types/plan";
 import { Interval, Currency } from "@/override/types/enums";
-import Loader from "@/override/components/ui/Loader";
-import { useDelayedLoader } from "@/override/hooks/useDelayedLoader";
+
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/override/components/ui/toaster";
+
+// ---------------------------------------------------------------
 
 const Dashboard = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
-  const { currency, loading: locationLoading } = useUserLocationCurrency();
   const [diseases, setDiseases] = useState<IDisease[]>([]);
-  const [activePlans, setActivePlans] = useState<Record<string, string>>({});
+  const [subscriptions, setSubscriptions] = useState<ISubscription[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string>("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [selectedDiseaseId, setSelectedDiseaseId] = useState<string>("");
 
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { currency, loading: locationLoading } = useUserLocationCurrency();
+  const isDataLoaded = !loading && !locationLoading && !error;
+  const showLoader = useDelayedLoader(isDataLoaded, 1000);
 
   const categories = [
     "All",
@@ -39,14 +50,12 @@ const Dashboard = () => {
     "Cancer",
   ];
 
+
   useEffect(() => {
     const fetchDiseases = async () => {
       try {
-        const data: IDisease[] = await api.get<IDisease[]>(
-          `${DISEASES_ENDPOINT}`
-        );
+        const data = await api.get<IDisease[]>(DISEASES_ENDPOINT);
         setDiseases(data);
-        setError(null);
       } catch (err: any) {
         setError(err.message);
       } finally {
@@ -60,18 +69,15 @@ const Dashboard = () => {
     const fetchSubscriptions = async () => {
       if (!user?.identifier) return;
       try {
-        const data: ISubscription[] = await api.get<ISubscription[]>(
+        const data = await api.get<ISubscription[]>(
           `${STRIPE_USER_SUBSCRIPTIONS}?email=${encodeURIComponent(
             user.identifier
           )}`
         );
 
-        // Store diseaseId + displayStatus
-        const activeMap: Record<string, string> = {};
-        data.forEach((subscription: ISubscription) => {
-          activeMap[subscription.diseaseId] = subscription.status;
-        });
-        setActivePlans(activeMap);
+        console.log(data)
+
+        setSubscriptions(data);
       } catch (err: any) {
         console.error("Failed to fetch subscriptions:", err);
       }
@@ -79,9 +85,14 @@ const Dashboard = () => {
     fetchSubscriptions();
   }, [user]);
 
-  const handleLogout = () => {
-    logout(true);
+  const handleLogout = () => logout(true);
+  const openCancelDialog = (diseaseId: string) => {
+    setSelectedDiseaseId(diseaseId);
+    setDialogOpen(true);
   };
+
+  const getSubscription = (diseaseId: string) =>
+    subscriptions.find((sub) => sub.diseaseId === diseaseId);
 
   const filteredDiseases = diseases.filter((disease) => {
     const matchesSearch = disease.name
@@ -92,9 +103,6 @@ const Dashboard = () => {
     return matchesSearch && matchesCategory;
   });
 
-  const isDataLoaded = !loading && !locationLoading && !error;
-  const showLoader = useDelayedLoader(isDataLoaded, 1000);
-
   if (showLoader) return <Loader message="Detecting your region..." />;
 
   if (error)
@@ -104,27 +112,58 @@ const Dashboard = () => {
       </div>
     );
 
+  // ---------------------------------------------------------------
+  // UI Helpers
+
+  const cardClasses = (status?: string) => {
+    switch (status) {
+      case "cancelled_active":
+      case "active":
+      case "renewing_soon":
+        return "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700";
+      default:
+        return "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-700";
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5">
+    <div className="min-h-screen bg-gradient-to-br from-background via-primary/5 to-accent/5 dark:via-primary/10 dark:to-accent/10">
+      {/* Header */}
       <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <h1 className="text-2xl font-bold text-primary">Epiwriting</h1>
-          <Button variant="ghost" onClick={handleLogout} size="sm">
-            <LogOut className="w-4 h-4 mr-2" />
-            Logout
-          </Button>
+
+          <div className="flex items-center gap-2">
+            {/* Show Manage Chatbots only for admin */}
+            {user?.metadata.role === "admin" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/admin/diseases")}
+              >
+                Manage Chatbots
+              </Button>
+            )}
+
+            <Button variant="ghost" onClick={handleLogout} size="sm">
+              <LogOut className="w-4 h-4 mr-2" />
+              Logout
+            </Button>
+          </div>
         </div>
       </header>
 
+      {/* Main */}
       <main className="container mx-auto px-4 py-8">
-        <div className="mb-8 space-y-4">
+        {/* Filters */}
+        <section className="mb-8 space-y-4">
           <div>
             <h2 className="text-3xl font-bold mb-2">
               Select Your Research Focus
             </h2>
             <p className="text-muted-foreground">
               Choose a disease area to access AI-powered insights from
-              real-world health data
+              real-world health data.
             </p>
           </div>
 
@@ -150,9 +189,32 @@ const Dashboard = () => {
               </Badge>
             ))}
           </div>
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {/* Cancel Dialog */}
+        {selectedDiseaseId && (
+          <CancelSubscriptionDialog
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+            diseaseId={selectedDiseaseId}
+            userEmail={user?.identifier || ""}
+            onCancelled={(diseaseId) => {
+              toast.success(
+                "Your subscription will end after this billing period."
+              );
+              setSubscriptions((prev) =>
+                prev.map((sub) =>
+                  sub.diseaseId === diseaseId
+                    ? { ...sub, status: "cancelled_active" }
+                    : sub
+                )
+              );
+            }}
+          />
+        )}
+
+        {/* Disease Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredDiseases.map((disease) => {
             const monthlyPlan =
               disease.plans.find(
@@ -160,43 +222,69 @@ const Dashboard = () => {
               ) || disease.plans[0];
 
             const currencySymbol = currency === Currency.BRL ? "R$" : "$";
-
             const monthlyPrice = monthlyPlan?.price?.[currency]?.price
               ? parseFloat(monthlyPlan.price[currency].price)
               : 0;
 
-            const status = activePlans[disease.id];
-            const isActive = status === "active" || status === "renewing_soon";
+            const subscription = getSubscription(disease.id);
+            const status = subscription?.status || "inactive";
+
+            // Card click behavior
+            const handleCardClick = () => {
+              if (
+                ["active", "cancelled_active", "renewing_soon"].includes(status)
+              )
+                navigate(`/`);
+              else navigate(`/plans/${disease.id}`);
+            };
 
             return (
               <Card
                 key={disease.id}
-                className={`group p-6 space-y-4 transition-all duration-300 hover:shadow-lg hover:scale-105 cursor-pointer`}
-                onClick={() =>
-                  isActive ? navigate(`/`) : navigate(`/plans/${disease.id}`)
-                }
+                onClick={handleCardClick}
+                className={`group p-6 space-y-4 transition-all duration-300 border ${cardClasses(
+                  status
+                )} hover:shadow-md hover:scale-[1.02] cursor-pointer`}
               >
+                {/* Header */}
                 <div className="flex items-start justify-between">
                   <h3 className="text-xl font-semibold group-hover:text-primary transition-colors">
                     {disease.name}
                   </h3>
-                  {activePlans[disease.id] === "active" && (
-                    <Badge className="bg-green-500 text-white">
-                      Active Plan
+
+                  {status === "active" && (
+                    <Badge
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCancelDialog(disease.id);
+                      }}
+                      className="bg-red-500 hover:bg-red-600 hover:scale-105 text-white cursor-pointer"
+                    >
+                      Cancel
                     </Badge>
                   )}
 
-                  {activePlans[disease.id] === "renewing_soon" && (
-                    <Badge className="bg-yellow-500 text-white">
-                      Renewing Soon
+                  {status === "cancelled_active" && (
+                    <Badge
+                      variant="outline"
+                      className="text-yellow-600 border-yellow-400 dark:text-yellow-400"
+                    >
+                      Ends on{" "}
+                      {subscription?.currentPeriodEnd
+                        ? new Date(
+                            subscription.currentPeriodEnd
+                          ).toLocaleDateString()
+                        : "—"}
                     </Badge>
                   )}
                 </div>
 
+                {/* Description */}
                 <p className="text-sm text-muted-foreground">
                   {disease.description}
                 </p>
 
+                {/* Footer */}
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between">
                     <Badge variant="outline">{disease.category}</Badge>
@@ -210,19 +298,23 @@ const Dashboard = () => {
                       </div>
                     </div>
                   </div>
+
                   <Button
                     variant="ghost"
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
                   >
-                    {isActive ? "Open Chatbot →" : "View Plans →"}
+                    {status === "active" || status === "cancelled_active"
+                      ? "Open Chatbot →"
+                      : "View Plans →"}
                   </Button>
                 </div>
               </Card>
             );
           })}
-        </div>
+        </section>
 
+        {/* Empty State */}
         {filteredDiseases.length === 0 && (
           <div className="text-center py-12">
             <p className="text-muted-foreground text-lg">

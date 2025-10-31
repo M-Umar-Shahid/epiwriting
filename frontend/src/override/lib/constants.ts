@@ -1,8 +1,10 @@
 export const BASE_URL = import.meta.env.VITE_API_URL;
-
 export const SIGNUP_ENDPOINT = `${BASE_URL}/api/v1/auth/signup`;
 export const DISEASES_ENDPOINT = `${BASE_URL}/api/v1/diseases`;
 export const PLANS_ENDPOINT = `${BASE_URL}/api/v1/plans`;
-export const STRIPE_CHECKOUT_ENDPOINT = `${BASE_URL}/api/stripe/checkout`;
-export const STRIPE_USER_SUBSCRIPTIONS = `${BASE_URL}/api/stripe/user-subscriptions`;
-// export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/stripe/cancel-subscription`;
+export const STRIPE_CHECKOUT_ENDPOINT = `${BASE_URL}/api/v1/stripe/checkout`;
+export const STRIPE_USER_SUBSCRIPTIONS = `${BASE_URL}/api/v1/stripe/user-subscriptions`;
+export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/v1/stripe/cancel-subscription`;
+export const ADMIN_DISEASES_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;
+export const ADMIN_DISEASE_BY_ID_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;
+export const ADMIN_UPDATE_SYSTEM_PROMPT_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;

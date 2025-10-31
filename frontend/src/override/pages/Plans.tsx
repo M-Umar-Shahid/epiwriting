@@ -237,11 +237,11 @@ const Plans = () => {
                     ? ""
                     : `${selectedPlan.intervalCount} `}
                   {selectedPlan.interval === "year"
-                    ? "Year"
+                    ? "Yearly"
                     : selectedPlan.interval === "month" &&
                       selectedPlan.intervalCount === 6
                     ? "Months"
-                    : "Month"}
+                    : "Monthly"}
                 </span>
               </div>
               <div className="flex justify-between">

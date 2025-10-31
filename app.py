@@ -13,7 +13,14 @@ async def auth_callback(username: str, password: str):
         pool = await get_db_pool()
 
     async with pool.acquire() as conn:
-        user = await conn.fetchrow('SELECT * FROM "User" WHERE identifier=$1', username)
+        # Join User and UserProfile to get the role
+        query = """
+        SELECT user.*, userprofile.role
+        FROM "User" user
+        JOIN "UserProfile" userprofile ON user."userProfileId" = userprofile.id
+        WHERE user.identifier=$1
+        """
+        user = await conn.fetchrow(query, username)
         if not user:
             return None
 
@@ -22,7 +29,9 @@ async def auth_callback(username: str, password: str):
 
         return cl.User(
             identifier=user["identifier"],
+            metadata={"role": user["role"]}
         )
+
 
 @cl.on_chat_start
 async def on_chat_start():

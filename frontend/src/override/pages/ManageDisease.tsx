@@ -1,0 +1,114 @@
+import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { IDisease } from "@/override/types/disease";
+import api from "@/override/api/apiClient";
+import { ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
+import { Button } from "@/components/ui/button";
+import { Loader2, ArrowLeft } from "lucide-react";
+
+export default function DiseasesList() {
+  const [diseases, setDiseases] = useState<IDisease[]>([]);
+  const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const fetchDiseases = async () => {
+      try {
+        const data = await api.get(ADMIN_DISEASES_ENDPOINT);
+        setDiseases(data);
+      } catch (err) {
+        console.error("Failed to fetch diseases:", err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchDiseases();
+  }, []);
+
+  return (
+    <div className="p-6 min-h-screen bg-background text-foreground transition-colors duration-300">
+      <div className="max-w-4xl mx-auto">
+        {/* Back Button */}
+        <button
+          onClick={() => navigate("/dashboard")}
+          className="flex items-center text-sm text-muted-foreground hover:text-primary transition-colors mb-6"
+        >
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          Back to Dashboard
+        </button>
+
+        {/* Header */}
+        <div className="flex items-center justify-center mb-6">
+          <h1 className="text-2xl font-semibold tracking-tight">All Diseases</h1>
+        </div>
+
+        {/* Table Section */}
+        {loading ? (
+          <div className="flex justify-center py-20">
+            <Loader2 className="animate-spin w-8 h-8 text-primary" />
+          </div>
+        ) : diseases.length === 0 ? (
+          <div className="text-center py-20 text-muted-foreground">
+            No diseases found.
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-border shadow-sm">
+            <table className="min-w-full border-collapse">
+              <thead className="bg-muted/60">
+                <tr>
+                  <th className="text-left px-4 py-3 font-medium text-sm text-muted-foreground">
+                    Name
+                  </th>
+                  <th className="text-left px-4 py-3 font-medium text-sm text-muted-foreground">
+                    Category
+                  </th>
+                  <th className="text-left px-4 py-3 font-medium text-sm text-muted-foreground">
+                    Visibility
+                  </th>
+                  <th className="text-left px-4 py-3 font-medium text-sm text-muted-foreground">
+                    Action
+                  </th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {diseases.map((disease, i) => (
+                  <tr
+                    key={disease.id}
+                    className={`transition-colors hover:bg-muted/40 ${
+                      i % 2 === 0 ? "bg-transparent" : "bg-muted/10"
+                    }`}
+                  >
+                    <td className="px-4 py-3 text-sm">{disease.name}</td>
+                    <td className="px-4 py-3 text-sm">
+                      {disease.category || "—"}
+                    </td>
+                    <td className="px-4 py-3 text-sm">
+                      <span
+                        className={`px-2 py-1 rounded-full text-xs font-medium ${
+                          disease.isVisible
+                            ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+                            : "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                        }`}
+                      >
+                        {disease.isVisible ? "Visible" : "Hidden"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Button
+                        onClick={() => navigate(`/admin/diseases/${disease.id}`)}
+                        className="rounded-lg"
+                      >
+                        Edit Prompt
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

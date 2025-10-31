@@ -11,6 +11,9 @@ import Dashboard from "@/override/pages/Dashboard";
 import Plans from "@/override/pages/Plans";
 import Success from "@/override/pages/Success";
 import Cancel from "@/override/pages/Cancel";
+import DiseasesList from "@/override/pages/ManageDisease";
+import DiseaseDetail from "@/override/pages/DiseaseDetail";
+import ProtectedRoute from "@/override/components/ui/protectedRoute";
 
 export const router: ReturnType<typeof createBrowserRouter> =
   createBrowserRouter(
@@ -62,6 +65,22 @@ export const router: ReturnType<typeof createBrowserRouter> =
       {
         path: "/stripe-payment/cancel",
         element: <Cancel />,
+      },
+      {
+        path: "/admin/diseases",
+        element: (
+          <ProtectedRoute requireAdmin>
+            <DiseasesList />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "/admin/diseases/:id",
+        element: (
+          <ProtectedRoute requireAdmin>
+            <DiseaseDetail />
+          </ProtectedRoute>
+        ),
       },
     ],
     { basename: getRouterBasename() }
