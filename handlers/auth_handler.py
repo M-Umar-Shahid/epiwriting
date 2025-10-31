@@ -20,19 +20,15 @@ async def auth_callback(username: str, password: str):
     Returns:
         cl.User if authenticated, None otherwise
     """
-    try:
-        pool = await get_db_pool()
-    except RuntimeError:
-        await init_db_pool()
-        pool = await get_db_pool()
+    pool = await get_db_pool()
 
     async with pool.acquire() as conn:
-        # Join User and UserProfile to get the role
         query = """
-        SELECT user.*, userprofile.role
-        FROM "User" user
-        JOIN "UserProfile" userprofile ON user."userProfileId" = userprofile.id
-        WHERE user.identifier=$1
+        SELECT "user".*, "userprofile".role
+        FROM "User" AS "user"
+        JOIN "UserProfile" AS "userprofile"
+        ON "user"."userProfileId" = "userprofile".id
+        WHERE "user".identifier = $1
         """
         user = await conn.fetchrow(query, username)
         if not user:
