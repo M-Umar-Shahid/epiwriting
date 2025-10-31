@@ -79,6 +79,8 @@ const Dashboard = () => {
           )}`
         );
 
+        console.log(data);
+
         setSubscriptions(data);
       } catch (err: any) {
         console.error("Failed to fetch subscriptions:", err);
@@ -123,8 +125,8 @@ const Dashboard = () => {
       case "active":
       case "renewing_soon":
         return "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700";
-        default:
-          return "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-700";        
+      default:
+        return "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-700";
     }
   };
 
@@ -134,10 +136,24 @@ const Dashboard = () => {
       <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <h1 className="text-2xl font-bold text-primary">Epiwriting</h1>
-          <Button variant="ghost" onClick={handleLogout} size="sm">
-            <LogOut className="w-4 h-4 mr-2" />
-            Logout
-          </Button>
+
+          <div className="flex items-center gap-2">
+            {/* Show Manage Chatbots only for admin */}
+            {user?.metadata.role === "admin" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/admin/diseases")}
+              >
+                Manage Chatbots
+              </Button>
+            )}
+
+            <Button variant="ghost" onClick={handleLogout} size="sm">
+              <LogOut className="w-4 h-4 mr-2" />
+              Logout
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -215,8 +231,7 @@ const Dashboard = () => {
               : 0;
 
             const subscription = getSubscription(disease.id);
-            const status =
-              subscription?.status || "inactive";
+            const status = subscription?.status || "inactive";
 
             // Card click behavior
             const handleCardClick = () => {
@@ -293,7 +308,7 @@ const Dashboard = () => {
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
                   >
-                    {status === "active" ||  status === "cancelled_active"
+                    {status === "active" || status === "cancelled_active"
                       ? "Open Chatbot →"
                       : "View Plans →"}
                   </Button>
