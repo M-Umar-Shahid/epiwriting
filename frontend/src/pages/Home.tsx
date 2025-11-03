@@ -1,9 +1,9 @@
-import Page from "pages/Page";
-import { useEffect } from "react";
-import { useAuth } from "@chainlit/react-client";
-import Chat from "@/components/chat";
-import { useGetUserSubscriptions } from "@/override/hooks/useGetUserSubscriptions";
-import { useNavigate } from "react-router-dom";
+import Page from 'pages/Page';
+import { useEffect } from 'react';
+import { useAuth } from '@chainlit/react-client';
+import Chat from '@/components/chat';
+import { useGetUserSubscriptions } from '@/override/hooks/useGetUserSubscriptions';
+import { useNavigate } from 'react-router-dom';
 
 export default function Home() {
   const { user } = useAuth();
@@ -12,7 +12,7 @@ export default function Home() {
 
   useEffect(() => {
     if (subscriptions && subscriptions.length === 0) {
-      navigate("/dashboard", { replace: true });
+      navigate('/dashboard', { replace: true });
     }
   }, [subscriptions, navigate]);
 
