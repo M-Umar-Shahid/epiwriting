@@ -3,7 +3,7 @@ Authentication handler for Epiwriting application
 """
 
 import chainlit as cl
-from services.db_service import get_db_pool, init_db_pool
+from services.db_service import get_db_pool
 from passlib.context import CryptContext
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -20,11 +20,8 @@ async def auth_callback(username: str, password: str):
     Returns:
         cl.User if authenticated, None otherwise
     """
-    try:
-        pool = await get_db_pool()
-    except RuntimeError:
-        await init_db_pool()
-        pool = await get_db_pool()
+
+    pool = await get_db_pool()
 
     async with pool.acquire() as conn:
         user = await conn.fetchrow('SELECT * FROM "User" WHERE identifier=$1', username)
