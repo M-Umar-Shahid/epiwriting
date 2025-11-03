@@ -1,4 +1,4 @@
-import { type IPdfElement } from "@chainlit/react-client";
+import { type IPdfElement } from '@chainlit/react-client';
 
 interface Props {
   element: IPdfElement;

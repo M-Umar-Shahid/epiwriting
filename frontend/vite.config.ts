@@ -7,7 +7,7 @@ import tsconfigPaths from 'vite-tsconfig-paths';
 // https://vitejs.dev/config/
 export default defineConfig({
   build: {
-    sourcemap: true
+    sourcemap: true,
   },
   plugins: [react(), tsconfigPaths(), svgr()],
   resolve: {
@@ -18,7 +18,7 @@ export default defineConfig({
       'usehooks-ts': path.resolve(__dirname, './node_modules/usehooks-ts'),
       sonner: path.resolve(__dirname, './node_modules/sonner'),
       lodash: path.resolve(__dirname, './node_modules/lodash'),
-      recoil: path.resolve(__dirname, './node_modules/recoil')
-    }
-  }
+      recoil: path.resolve(__dirname, './node_modules/recoil'),
+    },
+  },
 });

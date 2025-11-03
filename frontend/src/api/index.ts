@@ -60,8 +60,4 @@ class ExtendedChainlitAPI extends ChainlitAPI {
   }
 }
 
-export const apiClient = new ExtendedChainlitAPI(
-  httpEndpoint,
-  'webapp',
-  on401,
-);
+export const apiClient = new ExtendedChainlitAPI(httpEndpoint, 'webapp', on401);

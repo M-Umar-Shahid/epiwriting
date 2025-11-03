@@ -1,42 +1,42 @@
-import { FieldError, UseFormRegisterReturn } from "react-hook-form";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-import { Eye, EyeOff } from "lucide-react";
-import { useState } from "react";
+import { FieldError, UseFormRegisterReturn } from 'react-hook-form';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
+import { Eye, EyeOff } from 'lucide-react';
+import { useState } from 'react';
 
 interface TextFieldProps {
   id: string;
   label: string;
-  type: "text" | "email" | "password";
+  type: 'text' | 'email' | 'password';
   placeholder: string;
   register: UseFormRegisterReturn;
   error?: FieldError;
   showPasswordToggle?: boolean;
 }
 
-export const TextField = ({ 
-  id, 
-  label, 
-  type, 
-  placeholder, 
-  register, 
-  error, 
-  showPasswordToggle = false 
+export const TextField = ({
+  id,
+  label,
+  type,
+  placeholder,
+  register,
+  error,
+  showPasswordToggle = false
 }: TextFieldProps) => {
   const [showPassword, setShowPassword] = useState(false);
-  const isPassword = type === "password";
-  const inputType = isPassword && showPassword ? "text" : type;
+  const isPassword = type === 'password';
+  const inputType = isPassword && showPassword ? 'text' : type;
 
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label}</Label>
       <div className="relative">
-        <Input 
-          id={id} 
-          type={inputType} 
-          placeholder={placeholder} 
-          {...register} 
+        <Input
+          id={id}
+          type={inputType}
+          placeholder={placeholder}
+          {...register}
         />
         {isPassword && showPasswordToggle && (
           <Button

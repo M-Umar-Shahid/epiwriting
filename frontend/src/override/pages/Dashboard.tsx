@@ -1,39 +1,39 @@
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Search, LogOut } from "lucide-react";
-import { useAuth } from "@chainlit/react-client";
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Search, LogOut } from 'lucide-react';
+import { useAuth } from '@chainlit/react-client';
 
-import api from "@/override/api/apiClient";
-import Loader from "@/override/components/ui/Loader";
-import CancelSubscriptionDialog from "@/override/components/CancelSubscriptionDialougue";
-import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
-import { useDelayedLoader } from "@/override/hooks/useDelayedLoader";
+import api from '@/override/api/apiClient';
+import Loader from '@/override/components/ui/Loader';
+import CancelSubscriptionDialog from '@/override/components/CancelSubscriptionDialougue';
+import { useUserLocationCurrency } from '@/override/hooks/useUserLocationCurrency';
+import { useDelayedLoader } from '@/override/hooks/useDelayedLoader';
 
 import {
   DISEASES_ENDPOINT,
-  STRIPE_USER_SUBSCRIPTIONS,
-} from "@/override/lib/constants";
-import { IDisease } from "@/override/types/disease";
-import { ISubscription } from "@/override/types/plan";
-import { Interval, Currency } from "@/override/types/enums";
+  STRIPE_USER_SUBSCRIPTIONS
+} from '@/override/lib/constants';
+import { IDisease } from '@/override/types/disease';
+import { ISubscription } from '@/override/types/plan';
+import { Interval, Currency } from '@/override/types/enums';
 
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { toast } from "@/override/components/ui/toaster";
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { toast } from '@/override/components/ui/toaster';
 
 // ---------------------------------------------------------------
 
 const Dashboard = () => {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [diseases, setDiseases] = useState<IDisease[]>([]);
   const [subscriptions, setSubscriptions] = useState<ISubscription[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string>("");
+  const [error, setError] = useState<string>('');
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [selectedDiseaseId, setSelectedDiseaseId] = useState<string>("");
+  const [selectedDiseaseId, setSelectedDiseaseId] = useState<string>('');
 
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -41,15 +41,16 @@ const Dashboard = () => {
   const isDataLoaded = !loading && !locationLoading && !error;
   const showLoader = useDelayedLoader(isDataLoaded, 1000);
 
+  // ---------------------------------------------------------------
+  // Categories
   const categories = [
-    "All",
-    "Chronic",
-    "Infectious",
-    "Mental Health",
-    "Autoimmune",
-    "Cancer",
+    'All',
+    'Chronic',
+    'Infectious',
+    'Mental Health',
+    'Autoimmune',
+    'Cancer'
   ];
-
 
   useEffect(() => {
     const fetchDiseases = async () => {
@@ -75,11 +76,11 @@ const Dashboard = () => {
           )}`
         );
 
-        console.log(data)
+        console.log(data);
 
         setSubscriptions(data);
       } catch (err: any) {
-        console.error("Failed to fetch subscriptions:", err);
+        console.error('Failed to fetch subscriptions:', err);
       }
     };
     fetchSubscriptions();
@@ -99,7 +100,7 @@ const Dashboard = () => {
       .toLowerCase()
       .includes(searchQuery.toLowerCase());
     const matchesCategory =
-      selectedCategory === "All" || disease.category === selectedCategory;
+      selectedCategory === 'All' || disease.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
@@ -117,12 +118,12 @@ const Dashboard = () => {
 
   const cardClasses = (status?: string) => {
     switch (status) {
-      case "cancelled_active":
-      case "active":
-      case "renewing_soon":
-        return "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700";
+      case 'cancelled_active':
+      case 'active':
+      case 'renewing_soon':
+        return 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-700';
       default:
-        return "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-700";
+        return 'bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-700';
     }
   };
 
@@ -135,11 +136,11 @@ const Dashboard = () => {
 
           <div className="flex items-center gap-2">
             {/* Show Manage Chatbots only for admin */}
-            {user?.metadata.role === "admin" && (
+            {user?.metadata.role === 'admin' && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => navigate("/admin/diseases")}
+                onClick={() => navigate('/admin/diseases')}
               >
                 Manage Chatbots
               </Button>
@@ -181,7 +182,7 @@ const Dashboard = () => {
             {categories.map((category) => (
               <Badge
                 key={category}
-                variant={selectedCategory === category ? "default" : "outline"}
+                variant={selectedCategory === category ? 'default' : 'outline'}
                 className="cursor-pointer"
                 onClick={() => setSelectedCategory(category)}
               >
@@ -197,15 +198,15 @@ const Dashboard = () => {
             open={dialogOpen}
             onOpenChange={setDialogOpen}
             diseaseId={selectedDiseaseId}
-            userEmail={user?.identifier || ""}
+            userEmail={user?.identifier || ''}
             onCancelled={(diseaseId) => {
               toast.success(
-                "Your subscription will end after this billing period."
+                'Your subscription will end after this billing period.'
               );
               setSubscriptions((prev) =>
                 prev.map((sub) =>
                   sub.diseaseId === diseaseId
-                    ? { ...sub, status: "cancelled_active" }
+                    ? { ...sub, status: 'cancelled_active' }
                     : sub
                 )
               );
@@ -221,18 +222,18 @@ const Dashboard = () => {
                 (p) => p.interval === Interval.MONTH && p.intervalCount === 1
               ) || disease.plans[0];
 
-            const currencySymbol = currency === Currency.BRL ? "R$" : "$";
+            const currencySymbol = currency === Currency.BRL ? 'R$' : '$';
             const monthlyPrice = monthlyPlan?.price?.[currency]?.price
               ? parseFloat(monthlyPlan.price[currency].price)
               : 0;
 
             const subscription = getSubscription(disease.id);
-            const status = subscription?.status || "inactive";
+            const status = subscription?.status || 'inactive';
 
             // Card click behavior
             const handleCardClick = () => {
               if (
-                ["active", "cancelled_active", "renewing_soon"].includes(status)
+                ['active', 'cancelled_active', 'renewing_soon'].includes(status)
               )
                 navigate(`/`);
               else navigate(`/plans/${disease.id}`);
@@ -252,7 +253,7 @@ const Dashboard = () => {
                     {disease.name}
                   </h3>
 
-                  {status === "active" && (
+                  {status === 'active' && (
                     <Badge
                       onClick={(e) => {
                         e.stopPropagation();
@@ -264,17 +265,17 @@ const Dashboard = () => {
                     </Badge>
                   )}
 
-                  {status === "cancelled_active" && (
+                  {status === 'cancelled_active' && (
                     <Badge
                       variant="outline"
                       className="text-yellow-600 border-yellow-400 dark:text-yellow-400"
                     >
-                      Ends on{" "}
+                      Ends on{' '}
                       {subscription?.currentPeriodEnd
                         ? new Date(
                             subscription.currentPeriodEnd
                           ).toLocaleDateString()
-                        : "—"}
+                        : '—'}
                     </Badge>
                   )}
                 </div>
@@ -304,9 +305,9 @@ const Dashboard = () => {
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
                   >
-                    {status === "active" || status === "cancelled_active"
-                      ? "Open Chatbot →"
-                      : "View Plans →"}
+                    {status === 'active' || status === 'cancelled_active'
+                      ? 'Open Chatbot →'
+                      : 'View Plans →'}
                   </Button>
                 </div>
               </Card>

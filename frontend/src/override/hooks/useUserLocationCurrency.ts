@@ -1,9 +1,9 @@
-import { useState, useEffect } from "react";
-import { Currency } from "@/override/types/enums";
+import { useState, useEffect } from 'react';
+import { Currency } from '@/override/types/enums';
 
 interface UserLocation {
   country: string | null;
-  currency: "usd" | "brl";
+  currency: 'usd' | 'brl';
   loading: boolean;
   error: string | null;
 }
@@ -19,33 +19,33 @@ export function useUserLocationCurrency(): UserLocation {
       try {
         const apis = [
           {
-            url: "https://api.ip.sb/geoip",
+            url: 'https://api.ip.sb/geoip',
             mapper: (data: any) => data.country_code
           },
           {
-            url: "https://ipwhois.app/json/", 
+            url: 'https://ipwhois.app/json/',
             mapper: (data: any) => data.country_code
           },
           {
-            url: "https://ipapi.co/json/",
+            url: 'https://ipapi.co/json/',
             mapper: (data: any) => data.country
           }
         ];
 
-        let detectedCountry = "US"; // Default
+        let detectedCountry = 'US'; // Default
 
         for (const api of apis) {
           try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 3000);
-            
+
             const response = await fetch(api.url, {
               signal: controller.signal,
-              headers: { 'Accept': 'application/json' }
+              headers: { Accept: 'application/json' }
             });
-            
+
             clearTimeout(timeoutId);
-            
+
             if (response.ok) {
               const data = await response.json();
               detectedCountry = api.mapper(data);
@@ -57,30 +57,29 @@ export function useUserLocationCurrency(): UserLocation {
         }
 
         setCountry(detectedCountry);
-        
+
         // Set currency
-        if (["BR", "BRA"].includes(detectedCountry)) {
+        if (['BR', 'BRA'].includes(detectedCountry)) {
           setCurrency(Currency.BRL);
         } else {
           setCurrency(Currency.USD);
         }
-
       } catch (err: any) {
-        console.error("Location detection failed:", err);
-        
+        console.error('Location detection failed:', err);
+
         // Final fallback - use browser hints
         const lang = navigator.language.toLowerCase();
         const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        
-        if (lang.includes("pt-br") || timezone.includes("Brazil")) {
+
+        if (lang.includes('pt-br') || timezone.includes('Brazil')) {
           setCurrency(Currency.BRL);
-          setCountry("BR");
+          setCountry('BR');
         } else {
           setCurrency(Currency.USD);
-          setCountry("US");
+          setCountry('US');
         }
-        
-        setError("Used fallback detection");
+
+        setError('Used fallback detection');
       } finally {
         setLoading(false);
       }

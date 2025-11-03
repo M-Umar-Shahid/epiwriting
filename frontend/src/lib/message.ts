@@ -1,9 +1,9 @@
-import type { IMessageElement } from "@chainlit/react-client";
+import type { IMessageElement } from '@chainlit/react-client';
 
 const toSafeLinkTarget = (name: string) =>
-  encodeURIComponent(name.replace(/\s+/g, "_"))
-    .replace(/\(/g, "%28")
-    .replace(/\)/g, "%29"); // Encode parentheses to avoid issues in URLs
+  encodeURIComponent(name.replace(/\s+/g, '_'))
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29'); // Encode parentheses to avoid issues in URLs
 
 const isForIdMatch = (id: string | number | undefined, forId: string) => {
   if (!forId || !id) {
@@ -15,14 +15,14 @@ const isForIdMatch = (id: string | number | undefined, forId: string) => {
 
 const escapeRegExp = (string: string) => {
   // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_Expressions#escaping
-  return string.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 };
 
 export const prepareContent = ({
   elements,
   content,
   id,
-  language,
+  language
 }: {
   elements: IMessageElement[];
   content?: string;
@@ -35,12 +35,12 @@ export const prepareContent = ({
   elementNames.sort((a, b) => b.length - a.length);
 
   const elementRegexp = elementNames.length
-    ? new RegExp(`(${elementNames.join("|")})`, "g")
+    ? new RegExp(`(${elementNames.join('|')})`, 'g')
     : undefined;
 
-  let preparedContent = content ? content.trim() : "";
+  let preparedContent = content ? content.trim() : '';
   const inlinedElements = elements.filter(
-    (e) => isForIdMatch(id, e?.forId) && e.display === "inline"
+    (e) => isForIdMatch(id, e?.forId) && e.display === 'inline'
   );
   const refElements: IMessageElement[] = [];
 
@@ -53,7 +53,7 @@ export const prepareContent = ({
       });
       const foundElement = !!element;
 
-      const inlined = element?.display === "inline";
+      const inlined = element?.display === 'inline';
       if (!foundElement) {
         // Element reference does not exist, return plain text
         return match;
@@ -75,14 +75,14 @@ export const prepareContent = ({
 
   if (language && preparedContent) {
     const prefix = `\`\`\`${language}`;
-    const suffix = "```";
-    if (!preparedContent.startsWith("```")) {
+    const suffix = '```';
+    if (!preparedContent.startsWith('```')) {
       preparedContent = `${prefix}\n${preparedContent}\n${suffix}`;
     }
   }
   return {
     preparedContent,
     inlinedElements,
-    refElements,
+    refElements
   };
 };

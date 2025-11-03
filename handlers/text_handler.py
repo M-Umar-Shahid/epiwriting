@@ -1,0 +1,167 @@
+"""
+Text handler for Epiwriting application
+Handles all text-based responses with RAG integration
+"""
+
+import chainlit as cl
+import asyncio
+from services.openai import get_openai_service
+from utils.prompts import get_system_instructions, format_rag_context_message
+from utils.rag_utils import perform_rag_query, format_context_for_openai
+from utils.message_utils import (
+    build_system_message,
+    build_user_message,
+    build_assistant_message,
+    manage_token_budget
+)
+
+
+async def handle_text_response(query: str, needs_rag: bool, filters: dict, openai_service, chat_history: list, loading_msg: cl.Message = None):
+    """
+    Handle text-based responses with optional RAG integration
+    
+    Args:
+        query: User's query text
+        needs_rag: Whether to fetch data from knowledge base
+        filters: Filters to apply to RAG query (if any)
+        openai_service: OpenAI service instance
+        chat_history: Previous conversation history
+        loading_msg: Optional existing loading message to reuse
+    """
+    try:
+        # Use provided loading message or create new one
+        if loading_msg is None:
+            loading_msg = cl.Message(content="🔍 Analyzing your question and preparing response...")
+            await loading_msg.send()
+        
+        if needs_rag:
+            loading_msg.content = "📚 Searching knowledge base..."
+            await loading_msg.update()
+            await asyncio.sleep(0.3)  # Smooth transition
+            rag_results = await asyncio.to_thread(
+                perform_rag_query, 
+                query, 
+                filter_dict=filters
+            )
+            context = format_context_for_openai(rag_results)
+        else:
+            context = "No specific knowledge base data needed for this query."
+        
+        loading_msg.content = "💭 Generating response..."
+        await loading_msg.update()
+        await asyncio.sleep(1.5)  # Give user time to see the generating message
+        
+        # Build message components
+        system_message = build_system_message(get_system_instructions())
+        
+        context_message = None
+        context_ack = None
+        if needs_rag and context != "No specific knowledge base data needed for this query.":
+            context_message = build_user_message(format_rag_context_message(context))
+            context_ack = build_assistant_message(
+                "I understand. I will use this knowledge base context to answer the user's questions accurately."
+            )
+        
+        # Smart token management - keeps all RAG context + recent history within budget
+        messages = manage_token_budget(
+            system_message=system_message,
+            rag_context_message=context_message,
+            rag_ack_message=context_ack,
+            chat_history=chat_history,
+            max_total_input_tokens=150000  # Conservative limit for GPT-5 (leaves 34k buffer + 16k output)
+        )
+        
+        msg = cl.Message(content="")
+        
+        stream = await openai_service.stream_chat_completion(
+            messages=messages,
+            model="gpt-5-2025-08-07",
+            temperature=0.1,
+            max_completion_tokens=16000
+        )
+        
+        finish_reason = None
+        first_token = True
+        async for part in stream:
+            if token := part.choices[0].delta.content or "":
+                # Remove loading message when first token arrives
+                if first_token:
+                    await loading_msg.remove()
+                    first_token = False
+                await msg.stream_token(token)
+            
+            if part.choices[0].finish_reason:
+                finish_reason = part.choices[0].finish_reason
+        
+        await msg.update()
+        
+        if finish_reason == "length":
+            await cl.Message(content="⚠️ *Note: The response above was truncated due to length. Try asking for a more specific subset of the data.*").send()
+        
+    except Exception as e:
+        print(f"Error in text handler: {str(e)}")
+        await cl.Message(content=f"Error: {str(e)}").send()
+
+
+async def generate_text_analysis(query: str, data_context: str, openai_service, chat_history: list) -> str:
+    """
+    Generate brief text analysis/explanation for data before showing visualization
+    
+    Args:
+        query: User's original query
+        data_context: RAG data context
+        openai_service: OpenAI service instance
+        chat_history: Previous conversation history
+        
+    Returns:
+        Text analysis string or None if failed
+    """
+    try:
+        system_message = build_system_message(
+            "You are a data analyst providing brief text summaries. Provide ONLY plain text analysis - no images, no charts, no visualization markdown syntax, no image links. Keep it concise (2-3 sentences)."
+        )
+        
+        context_message = None
+        context_ack = None
+        if data_context and data_context != "No specific knowledge base data needed for this query.":
+            context_message = build_user_message(format_rag_context_message(data_context))
+            context_ack = build_assistant_message(
+                "I understand. I will use this knowledge base context to answer the user's questions accurately."
+            )
+        
+        # Use token management with lower limit for this shorter task
+        messages = manage_token_budget(
+            system_message=system_message,
+            rag_context_message=context_message,
+            rag_ack_message=context_ack,
+            chat_history=chat_history,
+            max_total_input_tokens=100000  # Lower limit for brief analysis
+        )
+        
+        analysis_instruction = build_user_message(
+            f"{query}\n\nPlease provide a brief TEXT ONLY analysis (2-3 sentences) of the key findings from the data. DO NOT include any images, charts, or visualization markdown. Just provide the text analysis. A visualization will be automatically generated separately."
+        )
+        messages.append(analysis_instruction)
+        
+        msg = cl.Message(content="")
+        
+        stream = await openai_service.stream_chat_completion(
+            messages=messages,
+            model="gpt-4o-mini",
+            temperature=0.1,
+            max_completion_tokens=300
+        )
+        
+        finish_reason = None
+        async for part in stream:
+            if token := part.choices[0].delta.content or "":
+                await msg.stream_token(token)
+            
+            if part.choices[0].finish_reason:
+                finish_reason = part.choices[0].finish_reason
+        
+        await msg.update()
+        
+    except Exception as e:
+        print(f"Error generating text analysis: {e}")
+

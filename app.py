@@ -1,38 +1,27 @@
 import chainlit as cl
-from services.db_service import get_db_pool, init_db_pool
-from passlib.context import CryptContext
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+from handlers.auth_handler import auth_callback as auth_handler
+from handlers.chat_handler import handle_message
+from utils.constants import DISCLAIMER, WELCOME_MESSAGE
+import os
 
 @cl.password_auth_callback
 async def auth_callback(username: str, password: str):
-    try:
-        pool = await get_db_pool()
-    except RuntimeError:
-        await init_db_pool()
-        pool = await get_db_pool()
-
-    async with pool.acquire() as conn:
-        # Join User and UserProfile to get the role
-        query = """
-        SELECT user.*, userprofile.role
-        FROM "User" user
-        JOIN "UserProfile" userprofile ON user."userProfileId" = userprofile.id
-        WHERE user.identifier=$1
-        """
-        user = await conn.fetchrow(query, username)
-        if not user:
-            return None
-
-        if not pwd_context.verify(password, user["password"]):
-            return None
-
-        return cl.User(
-            identifier=user["identifier"],
-            metadata={"role": user["role"]}
-        )
+    """Authentication callback"""
+    return await auth_handler(username, password)
 
 
 @cl.on_chat_start
 async def on_chat_start():
-    await cl.Message(content="👋 Welcome back!.").send()
+    """On chat start callback"""
+    await cl.Message(content=f"{DISCLAIMER}\n\n{WELCOME_MESSAGE}").send()
+
+
+@cl.on_message
+async def main(message: cl.Message):
+    """Main message handler"""
+    await handle_message(message)
+
+
+@cl.on_chat_resume
+async def on_chat_resume(thread):
+    pass

@@ -1,14 +1,14 @@
-import { useState, useEffect, useContext } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useContext } from 'react';
+import { useNavigate } from 'react-router-dom';
 
-import { Card } from "@/components/ui/card";
-import { LoginForm as CustomLoginForm } from "@/override/components/LoginForm";
-import { SignupForm } from "@/override/components/SignUpForm";
-import { ChainlitContext, useAuth, useConfig } from "@chainlit/react-client";
-import { toast } from "@/override/components/ui/toaster";
+import { Card } from '@/components/ui/card';
+import { LoginForm as CustomLoginForm } from '@/override/components/LoginForm';
+import { SignupForm } from '@/override/components/SignUpForm';
+import { ChainlitContext, useAuth, useConfig } from '@chainlit/react-client';
+import { toast } from '@/override/components/ui/toaster';
 
 export const LoginError = new Error(
-  "Error logging in. Please try again later."
+  'Error logging in. Please try again later.'
 );
 
 export default function Login() {
@@ -17,7 +17,7 @@ export default function Login() {
   const apiClient = useContext(ChainlitContext);
   const navigate = useNavigate();
 
-  const [error, setError] = useState("");
+  const [error, setError] = useState('');
   const [isLogin, setIsLogin] = useState(true);
 
   // Handle cookie-based auth
@@ -36,16 +36,16 @@ export default function Login() {
       handleCookieAuth(json);
       if (redirectURL) navigate(redirectURL);
     } catch (error: any) {
-      console.error("Auth error:", error);
-      let errorMessage = "Login failed. Please try again later.";
+      console.error('Auth error:', error);
+      let errorMessage = 'Login failed. Please try again later.';
 
       // Handle different types of errors
-      if (error.status === 401 || error.message?.includes("401")) {
+      if (error.status === 401 || error.message?.includes('401')) {
         errorMessage =
-          "Invalid email or password. Please check your credentials and try again.";
+          'Invalid email or password. Please check your credentials and try again.';
       } else if (error.status === 403) {
         errorMessage =
-          "Access denied. Please contact support if you believe this is an error.";
+          'Access denied. Please contact support if you believe this is an error.';
       } else if (error.message) {
         errorMessage = error.message;
       }
@@ -58,28 +58,28 @@ export default function Login() {
   // Header auth
   const handleHeaderAuth = async () => {
     const jsonPromise = apiClient.headerAuth();
-    await handleAuth(jsonPromise, "/");
+    await handleAuth(jsonPromise, '/');
   };
 
   const handlePasswordLogin = async (email: string, password: string) => {
     try {
       const formData = new FormData();
-      formData.append("username", email);
-      formData.append("password", password);
+      formData.append('username', email);
+      formData.append('password', password);
 
       const jsonPromise = apiClient.passwordAuth(formData);
       await handleAuth(jsonPromise);
     } catch (error: any) {
-      console.error("Password login error:", error);
-      let errorMessage = "Login failed. Please try again later.";
+      console.error('Password login error:', error);
+      let errorMessage = 'Login failed. Please try again later.';
 
       // Handle specific error cases
-      if (error.status === 401 || error.message?.includes("401")) {
+      if (error.status === 401 || error.message?.includes('401')) {
         errorMessage =
-          "Invalid email or password. Please check your credentials and try again.";
+          'Invalid email or password. Please check your credentials and try again.';
       } else if (error.status === 403) {
         errorMessage =
-          "Access denied. Please contact support if you believe this is an error.";
+          'Access denied. Please contact support if you believe this is an error.';
       } else if (error.message) {
         errorMessage = error.message;
       }
@@ -88,13 +88,13 @@ export default function Login() {
       toast.error(errorMessage);
     }
   };
-  
+
   useEffect(() => {
     if (!authConfig) return;
 
-    if (!authConfig.requireLogin) navigate("/dashboard");
+    if (!authConfig.requireLogin) navigate('/dashboard');
     if (authConfig.headerAuth) handleHeaderAuth();
-    if (user) navigate("/dashboard");
+    if (user) navigate('/dashboard');
   }, [authConfig, user]);
 
   return (
@@ -104,8 +104,8 @@ export default function Login() {
           <h2 className="text-2xl font-bold">Epiwriting</h2>
           <p className="text-sm text-muted-foreground">
             {isLogin
-              ? "Access your AI research companion for health data analysis"
-              : "Join researchers transforming real-world health evidence into academic discoveries"}
+              ? 'Access your AI research companion for health data analysis'
+              : 'Join researchers transforming real-world health evidence into academic discoveries'}
           </p>
         </div>
 
@@ -128,7 +128,7 @@ export default function Login() {
         <div className="text-center text-sm">
           {isLogin ? (
             <span>
-              Don't have an account?{" "}
+              Don't have an account?{' '}
               <button
                 type="button"
                 onClick={() => setIsLogin(false)}
@@ -139,7 +139,7 @@ export default function Login() {
             </span>
           ) : (
             <span>
-              Already have an account?{" "}
+              Already have an account?{' '}
               <button
                 type="button"
                 onClick={() => setIsLogin(true)}

@@ -1,12 +1,12 @@
-import { useCallback } from "react";
+import { useCallback } from 'react';
 import {
   DropzoneOptions,
   FileRejection,
   FileWithPath,
-  useDropzone,
-} from "react-dropzone";
+  useDropzone
+} from 'react-dropzone';
 
-import type { FileSpec } from "@chainlit/react-client";
+import type { FileSpec } from '@chainlit/react-client';
 
 interface useUploadProps {
   onError?: (error: string) => void;
@@ -16,10 +16,10 @@ interface useUploadProps {
 }
 
 const useUpload = ({ onError, onResolved, options, spec }: useUploadProps) => {
-  const onDrop: DropzoneOptions["onDrop"] = useCallback(
+  const onDrop: DropzoneOptions['onDrop'] = useCallback(
     (acceptedFiles: FileWithPath[], fileRejections: FileRejection[]) => {
       if (fileRejections.length > 0) {
-        if (fileRejections[0].errors[0].code === "file-too-large") {
+        if (fileRejections[0].errors[0].code === 'file-too-large') {
           onError?.(`File is larger than ${spec.max_size_mb} MB`);
         } else {
           onError?.(fileRejections[0].errors[0].message);
@@ -37,11 +37,11 @@ const useUpload = ({ onError, onResolved, options, spec }: useUploadProps) => {
 
   if (Array.isArray(accept)) {
     accept.forEach((a) => {
-      if (typeof a === "string") {
+      if (typeof a === 'string') {
         dzAccept[a] = [];
       }
     });
-  } else if (typeof accept === "object") {
+  } else if (typeof accept === 'object') {
     dzAccept = accept;
   }
 
@@ -50,7 +50,7 @@ const useUpload = ({ onError, onResolved, options, spec }: useUploadProps) => {
     maxFiles: spec.max_files || undefined,
     accept: dzAccept,
     maxSize: (spec.max_size_mb || 2) * 1000000,
-    ...options,
+    ...options
   });
 
   return { getInputProps, getRootProps, isDragActive };

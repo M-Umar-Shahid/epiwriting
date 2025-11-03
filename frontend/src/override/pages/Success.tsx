@@ -1,19 +1,19 @@
-import { useEffect, useState } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { CheckCircle, ArrowRight } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { useEffect, useState } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { CheckCircle, ArrowRight } from 'lucide-react';
+import { Card } from '@/components/ui/card';
 
 const Success = () => {
   const [searchParams] = useSearchParams();
-  const sessionId = searchParams.get("session_id");
-  const diseaseId = searchParams.get("disease_id");
+  const sessionId = searchParams.get('session_id');
+  const diseaseId = searchParams.get('disease_id');
   const navigate = useNavigate();
   const [countdown, setCountdown] = useState(5);
 
   useEffect(() => {
     if (countdown === 0) {
-      navigate("/");
+      navigate('/');
       return;
     }
 
@@ -42,8 +42,8 @@ const Success = () => {
 
         <div className="mb-8 text-foreground">
           <p className="text-sm opacity-75">
-            Redirecting to dashboard in{" "}
-            <span className="font-bold text-lg text-primary">{countdown}</span>{" "}
+            Redirecting to dashboard in{' '}
+            <span className="font-bold text-lg text-primary">{countdown}</span>{' '}
             seconds...
           </p>
           <div className="w-full bg-muted rounded-full h-2 mt-2">
@@ -56,13 +56,13 @@ const Success = () => {
 
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Button
-            onClick={() => navigate("/dashboard")}
+            onClick={() => navigate('/dashboard')}
             variant="outline"
             className="flex-1"
           >
             Back to Dashboard
           </Button>
-          <Button onClick={() => navigate("/")} className="flex-1">
+          <Button onClick={() => navigate('/')} className="flex-1">
             Start Chatting
             <ArrowRight className="ml-2 w-4 h-4" />
           </Button>

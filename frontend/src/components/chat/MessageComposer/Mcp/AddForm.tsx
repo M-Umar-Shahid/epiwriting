@@ -44,10 +44,10 @@ export const McpAddForm = ({
   const defaultType: 'stdio' | 'sse' | 'streamable-http' = allowStdio
     ? 'stdio'
     : allowSse
-    ? 'sse'
-    : allowHttp
-    ? 'streamable-http'
-    : 'stdio';
+      ? 'sse'
+      : allowHttp
+        ? 'streamable-http'
+        : 'stdio';
 
   const [serverType, setServerType] = useState<
     'stdio' | 'sse' | 'streamable-http'
@@ -251,7 +251,7 @@ export const McpAddForm = ({
               </Label>
               <Input
                 id="http-url"
-                placeholder="Example: http://localhost:8000/mcp"
+                placeholder="Example: https://03b1134e9397.ngrok-free.app/mcp"
                 className="w-full bg-background text-foreground border-input"
                 value={httpUrl}
                 onChange={(e) => setHttpUrl(e.target.value)}

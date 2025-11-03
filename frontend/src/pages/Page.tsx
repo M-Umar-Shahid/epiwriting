@@ -1,16 +1,16 @@
-import { Navigate } from "react-router-dom";
-import { useRecoilValue } from "recoil";
+import { Navigate } from 'react-router-dom';
+import { useRecoilValue } from 'recoil';
 
-import { sideViewState, useAuth, useConfig } from "@chainlit/react-client";
+import { sideViewState, useAuth, useConfig } from '@chainlit/react-client';
 
-import ElementSideView from "@/components/ElementSideView";
-import LeftSidebar from "@/components/LeftSidebar";
-import { TaskList } from "@/components/Tasklist";
-import { Header } from "@/components/header";
-import { ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import ElementSideView from '@/components/ElementSideView';
+import LeftSidebar from '@/components/LeftSidebar';
+import { TaskList } from '@/components/Tasklist';
+import { Header } from '@/components/header';
+import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
+import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 
-import { userEnvState } from "state/user";
+import { userEnvState } from 'state/user';
 
 type Props = {
   children: JSX.Element;
@@ -53,7 +53,7 @@ const Page = ({ children }: Props) => {
 
   return (
     <SidebarProvider
-      defaultOpen={config?.ui.default_sidebar_state !== "closed"}
+      defaultOpen={config?.ui.default_sidebar_state !== 'closed'}
     >
       {historyEnabled ? (
         <>
