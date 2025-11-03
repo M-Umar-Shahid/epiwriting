@@ -10,11 +10,18 @@ import { useSidebar } from '@/components/ui/sidebar';
 import ApiKeys from './ApiKeys';
 import ChatProfiles from './ChatProfiles';
 import NewChatButton from './NewChat';
-import ReadmeButton from './Readme';
 import ShareButton from './Share';
 import SidebarTrigger from './SidebarTrigger';
 import { ThemeToggle } from './ThemeToggle';
 import UserNav from './UserNav';
+
+interface HeaderLink {
+  name: string;
+  icon_url: string;
+  url: string;
+  display_name?: string;
+  target?: '_blank' | '_self' | '_parent' | '_top';
+}
 
 const Header = memo(() => {
   const { audioConnection } = useAudio();
@@ -27,7 +34,7 @@ const Header = memo(() => {
 
   const historyEnabled = data?.requireLogin && config?.dataPersistence;
 
-  const links = config?.ui?.header_links || [];
+  const links = (config?.ui?.header_links || []) as HeaderLink[];
 
   return (
     <div
@@ -62,7 +69,6 @@ const Header = memo(() => {
       <div />
       <div className="flex items-center gap-1">
         <ShareButton />
-        <ReadmeButton />
         <ApiKeys />
         {links &&
           links.map((link, index) => (

@@ -1,24 +1,24 @@
-import { useContext, useState } from "react";
-import { useRecoilValue, useSetRecoilState } from "recoil";
-import { toast } from "sonner";
+import { useContext, useState } from 'react';
+import { useRecoilValue, useSetRecoilState } from 'recoil';
+import { toast } from 'sonner';
 
 import {
   ChainlitContext,
   mcpState,
-  sessionIdState,
-} from "@chainlit/react-client";
+  sessionIdState
+} from '@chainlit/react-client';
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Translator } from "components/i18n";
+  SelectValue
+} from '@/components/ui/select';
+import { Translator } from 'components/i18n';
 
 interface McpAddFormProps {
   onSuccess: () => void;
@@ -33,52 +33,52 @@ export const McpAddForm = ({
   onCancel,
   allowStdio,
   allowSse,
-  allowHttp,
+  allowHttp
 }: McpAddFormProps) => {
   const apiClient = useContext(ChainlitContext);
   const sessionId = useRecoilValue(sessionIdState);
   const setMcps = useSetRecoilState(mcpState);
 
-  const [serverName, setServerName] = useState("");
+  const [serverName, setServerName] = useState('');
   // Pick the first protocol enabled by the parent component.
-  const defaultType: "stdio" | "sse" | "streamable-http" = allowStdio
-    ? "stdio"
+  const defaultType: 'stdio' | 'sse' | 'streamable-http' = allowStdio
+    ? 'stdio'
     : allowSse
-    ? "sse"
-    : allowHttp
-    ? "streamable-http"
-    : "stdio";
+      ? 'sse'
+      : allowHttp
+        ? 'streamable-http'
+        : 'stdio';
 
   const [serverType, setServerType] = useState<
-    "stdio" | "sse" | "streamable-http"
+    'stdio' | 'sse' | 'streamable-http'
   >(defaultType);
-  const [serverUrl, setServerUrl] = useState("");
-  const [httpUrl, setHttpUrl] = useState("");
-  const [serverCommand, setServerCommand] = useState("");
-  const [headersInput, setHeadersInput] = useState("");
+  const [serverUrl, setServerUrl] = useState('');
+  const [httpUrl, setHttpUrl] = useState('');
+  const [serverCommand, setServerCommand] = useState('');
+  const [headersInput, setHeadersInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   // Form validation function
   const isFormValid = () => {
     if (!serverName.trim()) return false;
 
-    if (serverType === "stdio") {
+    if (serverType === 'stdio') {
       return !!serverCommand.trim();
-    } else if (serverType === "sse") {
+    } else if (serverType === 'sse') {
       return !!serverUrl.trim();
-    } else if (serverType === "streamable-http") {
+    } else if (serverType === 'streamable-http') {
       return !!httpUrl.trim();
     }
     return false;
   };
 
   const resetForm = () => {
-    setServerName("");
+    setServerName('');
     setServerType(defaultType);
-    setServerUrl("");
-    setServerCommand("");
-    setHttpUrl("");
-    setHeadersInput("");
+    setServerUrl('');
+    setServerCommand('');
+    setHttpUrl('');
+    setHeadersInput('');
   };
 
   const addMcp = () => {
@@ -90,67 +90,67 @@ export const McpAddForm = ({
       try {
         headersObj = JSON.parse(headersInput.trim());
       } catch (_err) {
-        toast.error("Headers must be valid JSON");
+        toast.error('Headers must be valid JSON');
         setIsLoading(false);
         return;
       }
     }
 
-    if (serverType === "stdio") {
+    if (serverType === 'stdio') {
       toast.promise(
         apiClient
           .connectStdioMCP(sessionId, serverName, serverCommand)
           .then(async (resp: any) => {
             const { success, mcp } = resp;
             if (success && mcp) {
-              setMcps((prev) => [...prev, { ...mcp, status: "connected" }]);
+              setMcps((prev) => [...prev, { ...mcp, status: 'connected' }]);
             }
             resetForm();
             onSuccess();
           })
           .finally(() => setIsLoading(false)),
         {
-          loading: "Adding MCP...",
-          success: () => "MCP added!",
-          error: (err) => <span>{err.message}</span>,
+          loading: 'Adding MCP...',
+          success: () => 'MCP added!',
+          error: (err) => <span>{err.message}</span>
         }
       );
-    } else if (serverType === "sse") {
+    } else if (serverType === 'sse') {
       toast.promise(
         (apiClient as any)
           .connectSseMCP(sessionId, serverName, serverUrl, headersObj)
           .then(async (resp: any) => {
             const { success, mcp } = resp;
             if (success && mcp) {
-              setMcps((prev) => [...prev, { ...mcp, status: "connected" }]);
+              setMcps((prev) => [...prev, { ...mcp, status: 'connected' }]);
             }
             resetForm();
             onSuccess();
           })
           .finally(() => setIsLoading(false)),
         {
-          loading: "Adding MCP...",
-          success: () => "MCP added!",
-          error: (err) => <span>{err.message}</span>,
+          loading: 'Adding MCP...',
+          success: () => 'MCP added!',
+          error: (err) => <span>{err.message}</span>
         }
       );
-    } else if (serverType === "streamable-http") {
+    } else if (serverType === 'streamable-http') {
       toast.promise(
         (apiClient as any)
           .connectStreamableHttpMCP(sessionId, serverName, httpUrl, headersObj)
           .then(async (resp: any) => {
             const { success, mcp } = resp;
             if (success && mcp) {
-              setMcps((prev) => [...prev, { ...mcp, status: "connected" }]);
+              setMcps((prev) => [...prev, { ...mcp, status: 'connected' }]);
             }
             resetForm();
             onSuccess();
           })
           .finally(() => setIsLoading(false)),
         {
-          loading: "Adding MCP...",
-          success: () => "MCP added!",
-          error: (err) => <span>{err.message}</span>,
+          loading: 'Adding MCP...',
+          success: () => 'MCP added!',
+          error: (err) => <span>{err.message}</span>
         }
       );
     }
@@ -206,7 +206,7 @@ export const McpAddForm = ({
         </div>
 
         <div className="flex flex-col gap-2">
-          {serverType === "stdio" && (
+          {serverType === 'stdio' && (
             <>
               <Label
                 htmlFor="server-command"
@@ -225,7 +225,7 @@ export const McpAddForm = ({
               />
             </>
           )}
-          {serverType === "sse" && (
+          {serverType === 'sse' && (
             <>
               <Label
                 htmlFor="server-url"
@@ -244,7 +244,7 @@ export const McpAddForm = ({
               />
             </>
           )}
-          {serverType === "streamable-http" && (
+          {serverType === 'streamable-http' && (
             <>
               <Label htmlFor="http-url" className="text-foreground/70 text-sm">
                 HTTP URL *
@@ -260,7 +260,7 @@ export const McpAddForm = ({
               />
             </>
           )}
-          {(serverType === "sse" || serverType === "streamable-http") && (
+          {(serverType === 'sse' || serverType === 'streamable-http') && (
             <>
               <Label htmlFor="headers" className="text-foreground/70 text-sm">
                 Headers (JSON, optional)

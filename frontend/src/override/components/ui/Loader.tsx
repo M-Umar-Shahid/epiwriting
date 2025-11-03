@@ -1,5 +1,5 @@
-import Lottie from "lottie-react";
-import doctorAnimation from "@/override/assets/doctor.json";
+import Lottie from 'lottie-react';
+import doctorAnimation from '@/override/assets/doctor.json';
 
 interface LoaderProps {
   message?: string;

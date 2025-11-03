@@ -33,7 +33,8 @@ class EmbeddingService:
         """
         response = self.client.embeddings.create(
             input=text,
-            model=self.model
+            model=self.model,
+            dimensions=self.dimension
         )
         return response.data[0].embedding
     
@@ -52,7 +53,8 @@ class EmbeddingService:
         
         response = self.client.embeddings.create(
             input=texts,
-            model=self.model
+            model=self.model,
+            dimensions=self.dimension
         )
         
         # Sort by index to maintain order

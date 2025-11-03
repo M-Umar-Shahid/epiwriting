@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useNavigate } from "react-router-dom";
-import { useSetRecoilState } from "recoil";
-import { toast } from "sonner";
-import { v4 as uuidv4 } from "uuid";
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useSetRecoilState } from 'recoil';
+import { toast } from 'sonner';
+import { v4 as uuidv4 } from 'uuid';
 
 import {
   threadHistoryState,
@@ -10,24 +10,24 @@ import {
   useChatData,
   useChatInteract,
   useChatMessages,
-  useConfig,
-} from "@chainlit/react-client";
+  useConfig
+} from '@chainlit/react-client';
 
-import Alert from "@/components/Alert";
-import { TaskList } from "@/components/Tasklist";
-import { Translator } from "components/i18n";
-import { useTranslation } from "components/i18n/Translator";
+import Alert from '@/components/Alert';
+import { TaskList } from '@/components/Tasklist';
+import { Translator } from 'components/i18n';
+import { useTranslation } from 'components/i18n/Translator';
 
-import { useUpload } from "@/hooks/useUpload";
-import { useLayoutMaxWidth } from "hooks/useLayoutMaxWidth";
+import { useUpload } from '@/hooks/useUpload';
+import { useLayoutMaxWidth } from 'hooks/useLayoutMaxWidth';
 
-import { IAttachment, attachmentsState } from "state/chat";
+import { IAttachment, attachmentsState } from 'state/chat';
 
-import { ErrorBoundary } from "../ErrorBoundary";
-import ChatFooter from "./Footer";
-import MessagesContainer from "./MessagesContainer";
-import ScrollContainer from "./ScrollContainer";
-import WelcomeScreen from "./WelcomeScreen";
+import { ErrorBoundary } from '../ErrorBoundary';
+import ChatFooter from './Footer';
+import MessagesContainer from './MessagesContainer';
+import ScrollContainer from './ScrollContainer';
+import WelcomeScreen from './WelcomeScreen';
 
 const Chat = () => {
   const { user } = useAuth();
@@ -55,12 +55,12 @@ const Chat = () => {
         config?.features?.spontaneous_file_upload?.max_size_mb || 500,
       max_files: config?.features?.spontaneous_file_upload?.max_files || 20,
       accept: config?.features?.spontaneous_file_upload?.accept || {
-        "application/*": [], // All application files
-        "audio/*": [], // All audio files
-        "image/*": [], // All image files
-        "text/*": [], // All text files
-        "video/*": [], // All video files
-      },
+        'application/*': [], // All application files
+        'audio/*': [], // All audio files
+        'image/*': [], // All image files
+        'text/*': [], // All text files
+        'video/*': [] // All video files
+      }
     }),
     [config]
   );
@@ -70,8 +70,8 @@ const Chat = () => {
 
   useEffect(() => {
     if (callFn) {
-      const event = new CustomEvent("chainlit-call-fn", {
-        detail: callFn,
+      const event = new CustomEvent('chainlit-call-fn', {
+        detail: callFn
       });
       window.dispatchEvent(event);
     }
@@ -92,7 +92,7 @@ const Chat = () => {
               if (attachment.id === id) {
                 return {
                   ...attachment,
-                  uploadProgress: progress,
+                  uploadProgress: progress
                 };
               }
               return attachment;
@@ -111,7 +111,7 @@ const Chat = () => {
                     serverId: res.id,
                     uploaded: true,
                     uploadProgress: 100,
-                    cancel: undefined,
+                    cancel: undefined
                   };
                 }
                 return attachment;
@@ -120,9 +120,9 @@ const Chat = () => {
           })
           .catch((error) => {
             toast.error(
-              `${t("chat.fileUpload.errors.failed")} ${file.name}: ${
-                typeof error === "object" && error !== null
-                  ? error.message ?? error
+              `${t('chat.fileUpload.errors.failed')} ${file.name}: ${
+                typeof error === 'object' && error !== null
+                  ? (error.message ?? error)
                   : error
               }`
             );
@@ -138,7 +138,7 @@ const Chat = () => {
           size: file.size,
           uploadProgress: 0,
           cancel: () => {
-            toast.info(`${t("chat.fileUpload.errors.cancelled")} ${file.name}`);
+            toast.info(`${t('chat.fileUpload.errors.cancelled')} ${file.name}`);
             xhr.abort();
             setAttachments((prev) =>
               prev.filter((attachment) => attachment.id !== id)
@@ -148,7 +148,7 @@ const Chat = () => {
             setAttachments((prev) =>
               prev.filter((attachment) => attachment.id !== id)
             );
-          },
+          }
         };
       });
       setAttachments((prev) => prev.concat(attachements));
@@ -165,7 +165,7 @@ const Chat = () => {
     spec: fileSpec,
     onResolved: onFileUpload,
     onError: onFileUploadError,
-    options: { noClick: true },
+    options: { noClick: true }
   });
 
   const { threadId } = useChatMessages();
@@ -176,13 +176,13 @@ const Chat = () => {
       user &&
       config?.dataPersistence &&
       threadId &&
-      currentPage.pathname === "/"
+      currentPage.pathname === '/'
     ) {
       navigate(`/thread/${threadId}`);
     } else {
       setThreads((prev) => ({
         ...prev,
-        currentThreadId: threadId,
+        currentThreadId: threadId
       }));
     }
   }, []);
@@ -192,7 +192,7 @@ const Chat = () => {
   return (
     <div
       {...(enableAttachments
-        ? upload.getRootProps({ className: "dropzone" })
+        ? upload.getRootProps({ className: 'dropzone' })
         : {})}
       // Disable the onFocus and onBlur events in react-dropzone to avoid interfering with child trigger events
       onBlur={undefined}
@@ -218,7 +218,7 @@ const Chat = () => {
           <div
             className="flex flex-col mx-auto w-full flex-grow p-4"
             style={{
-              maxWidth: layoutMaxWidth,
+              maxWidth: layoutMaxWidth
             }}
           >
             <TaskList isMobile={true} />
@@ -234,7 +234,7 @@ const Chat = () => {
         <div
           className="flex flex-col mx-auto w-full p-4 pt-0"
           style={{
-            maxWidth: layoutMaxWidth,
+            maxWidth: layoutMaxWidth
           }}
         >
           <ChatFooter

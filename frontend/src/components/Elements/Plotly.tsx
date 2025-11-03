@@ -1,13 +1,13 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy } from 'react';
 
-import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { Skeleton } from '@/components/ui/skeleton';
 
-import { useFetch } from "hooks/useFetch";
+import { useFetch } from 'hooks/useFetch';
 
-import { type IPlotlyElement } from "@chainlit/react-client";
+import { type IPlotlyElement } from '@chainlit/react-client';
 
-const Plot = lazy(() => import("react-plotly.js"));
+const Plot = lazy(() => import('react-plotly.js'));
 
 interface Props {
   element: IPlotlyElement;
@@ -39,10 +39,10 @@ const _PlotlyElement = ({ element }: Props) => {
         frames={state.frames}
         config={state.config}
         style={{
-          width: "100%",
-          height: "100%",
-          borderRadius: "1rem",
-          overflow: "hidden",
+          width: '100%',
+          height: '100%',
+          borderRadius: '1rem',
+          overflow: 'hidden'
         }}
         useResizeHandler={true}
       />

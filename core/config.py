@@ -12,12 +12,12 @@ class Settings(BaseSettings):
 
     PINECONE_API_KEY: Optional[str] = None
     PINECONE_ENVIRONMENT: Optional[str] = None
-    PINECONE_INDEX_NAME: str = "disease-stats"
+    PINECONE_INDEX_NAME: str = ""
     
     # OpenAI Configuration
     OPENAI_API_KEY: Optional[str] = None
-    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-large"
-    OPENAI_EMBEDDING_DIMENSION: int = 3072
+    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"  # Faster, cheaper, higher rate limits (10k RPM)
+    OPENAI_EMBEDDING_DIMENSION: int = 256
 
     class Config:
         env_file = ".env"

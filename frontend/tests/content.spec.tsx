@@ -15,7 +15,7 @@ it('renders the message content', () => {
         output: 'Hello World',
         id: 'test',
         name: 'User',
-        createdAt: 0
+        createdAt: 0,
       }}
       elements={[]}
     />
@@ -32,7 +32,7 @@ it('highlights multiple sources correctly (no substring matching)', () => {
         output: `Hello world source_121, source_1, source_12`,
         id: 'test2',
         name: 'Test',
-        createdAt: 0
+        createdAt: 0,
       }}
       elements={[
         {
@@ -40,22 +40,22 @@ it('highlights multiple sources correctly (no substring matching)', () => {
           type: 'text',
           display: 'side',
           url: 'source_1',
-          forId: 'test2'
+          forId: 'test2',
         } as ITextElement,
         {
           name: 'source_12',
           display: 'side',
           type: 'text',
           forId: 'test2',
-          url: 'hi'
+          url: 'hi',
         } as ITextElement,
         {
           name: 'source_121',
           display: 'side',
           type: 'text',
           forId: 'test2',
-          url: 'hi'
-        } as ITextElement
+          url: 'hi',
+        } as ITextElement,
       ]}
     />
   );
@@ -73,7 +73,7 @@ it('highlights sources containing regex characters correctly', () => {
         output: `Hello world: Document[1], source(12), page{12}`,
         id: 'test2',
         name: 'Test',
-        createdAt: 0
+        createdAt: 0,
       }}
       elements={[
         {
@@ -81,22 +81,22 @@ it('highlights sources containing regex characters correctly', () => {
           display: 'side',
           type: 'text',
           url: 'hi',
-          forId: 'test2'
+          forId: 'test2',
         } as ITextElement,
         {
           name: 'source(12)',
           display: 'side',
           type: 'text',
           url: 'hi',
-          forId: 'test2'
+          forId: 'test2',
         } as ITextElement,
         {
           name: 'page{12}',
           display: 'side',
           type: 'text',
           url: 'hi',
-          forId: 'test2'
-        } as ITextElement
+          forId: 'test2',
+        } as ITextElement,
       ]}
     />
   );

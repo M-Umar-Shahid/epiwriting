@@ -20,17 +20,14 @@ async def auth_callback(username: str, password: str):
     Returns:
         cl.User if authenticated, None otherwise
     """
-    pool = await get_db_pool()
+    try:
+        pool = await get_db_pool()
+    except RuntimeError:
+        await init_db_pool()
+        pool = await get_db_pool()
 
     async with pool.acquire() as conn:
-        query = """
-        SELECT "user".*, "userprofile".role
-        FROM "User" AS "user"
-        JOIN "UserProfile" AS "userprofile"
-        ON "user"."userProfileId" = "userprofile".id
-        WHERE "user".identifier = $1
-        """
-        user = await conn.fetchrow(query, username)
+        user = await conn.fetchrow('SELECT * FROM "User" WHERE identifier=$1', username)
         if not user:
             return None
 
@@ -39,6 +36,5 @@ async def auth_callback(username: str, password: str):
 
         return cl.User(
             identifier=user["identifier"],
-            metadata={"role": user["role"]}
         )
 

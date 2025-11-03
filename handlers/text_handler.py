@@ -8,9 +8,15 @@ import asyncio
 from services.openai import get_openai_service
 from utils.prompts import get_system_instructions, format_rag_context_message
 from utils.rag_utils import perform_rag_query, format_context_for_openai
+from utils.message_utils import (
+    build_system_message,
+    build_user_message,
+    build_assistant_message,
+    manage_token_budget
+)
 
 
-async def handle_text_response(query: str, needs_rag: bool, filters: dict, openai_service, chat_history: list):
+async def handle_text_response(query: str, needs_rag: bool, filters: dict, openai_service, chat_history: list, loading_msg: cl.Message = None):
     """
     Handle text-based responses with optional RAG integration
     
@@ -20,101 +26,53 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
         filters: Filters to apply to RAG query (if any)
         openai_service: OpenAI service instance
         chat_history: Previous conversation history
+        loading_msg: Optional existing loading message to reuse
     """
     try:
-        # Determine context based on whether RAG is needed
+        # Use provided loading message or create new one
+        if loading_msg is None:
+            loading_msg = cl.Message(content="🔍 Analyzing your question and preparing response...")
+            await loading_msg.send()
+        
         if needs_rag:
-            print("\n" + "🔎"*40)
-            print("🔎 RAG QUERY - STARTING")
-            print("🔎"*40)
-            print(f"Query: {query}")
-            print(f"Filters: {filters}")
-            print("🔎"*40 + "\n")
-            
-            # Perform RAG query with extracted filters (in thread to avoid blocking)
+            loading_msg.content = "📚 Searching knowledge base..."
+            await loading_msg.update()
+            await asyncio.sleep(0.3)  # Smooth transition
             rag_results = await asyncio.to_thread(
                 perform_rag_query, 
                 query, 
                 filter_dict=filters
             )
             context = format_context_for_openai(rag_results)
-            
-            print("\n" + "📊"*40)
-            print("📊 RAG QUERY - RESULTS")
-            print("📊"*40)
-            print(f"Results found: {len(rag_results)}")
-            print(f"Context length: {len(context)} characters")
-            context_preview = context[:200] + "..." if len(context) > 200 else context
-            print(f"Context preview: {context_preview}")
-            print("📊"*40 + "\n")
         else:
-            print("\n" + "💬"*40)
-            print("💬 GENERAL CONVERSATION (No RAG)")
-            print("💬"*40)
-            print("Skipping RAG query - general conversation mode")
-            print("💬"*40 + "\n")
-            
-            # No RAG needed - general conversation
             context = "No specific knowledge base data needed for this query."
         
-        # Prepare messages for OpenAI with clear structure:
-        # 1. System message = Model instructions ONLY
-        # 2. RAG context = Presented as separate message if needed
-        # 3. Chat history = Previous conversation
+        loading_msg.content = "💭 Generating response..."
+        await loading_msg.update()
+        await asyncio.sleep(1.5)  # Give user time to see the generating message
         
-        print("\n" + "🏗️ "*40)
-        print("🏗️  BUILDING MESSAGE ARRAY FOR GPT")
-        print("🏗️ "*40)
+        # Build message components
+        system_message = build_system_message(get_system_instructions())
         
-        system_message = {
-            "role": "system",
-            "content": get_system_instructions()  # Pure model instructions
-        }
-        
-        messages = [system_message]
-        print("✓ [1] Added SYSTEM message (model instructions)")
-        
-        # If we have RAG context, add it as a clear context message BEFORE history
+        context_message = None
+        context_ack = None
         if needs_rag and context != "No specific knowledge base data needed for this query.":
-            context_message = {
-                "role": "user",
-                "content": format_rag_context_message(context)
-            }
-            # Add a system acknowledgment
-            context_ack = {
-                "role": "assistant", 
-                "content": "I understand. I will use this knowledge base context to answer the user's questions accurately."
-            }
-            messages.extend([context_message, context_ack])
-            print("✓ [2] Added RAG CONTEXT message (knowledge base data)")
-            print("✓ [3] Added RAG ACKNOWLEDGMENT (assistant confirmation)")
+            context_message = build_user_message(format_rag_context_message(context))
+            context_ack = build_assistant_message(
+                "I understand. I will use this knowledge base context to answer the user's questions accurately."
+            )
         
-        # Now add the actual chat history (clearly marked as conversation)
-        history_start_index = len(messages)
-        messages.extend(chat_history)
-        print(f"✓ [{history_start_index+1}-{len(messages)}] Added CHAT HISTORY ({len(chat_history)} messages)")
-        
-        print("\n📝 FINAL MESSAGE STRUCTURE:")
-        for i, msg in enumerate(messages):
-            role = msg.get("role", "unknown")
-            content = msg.get("content", "")
-            content_preview = content[:80].replace("\n", " ") + "..." if len(content) > 80 else content.replace("\n", " ")
-            print(f"  [{i}] {role.upper()}: {content_preview}")
-        print(f"\nTotal messages to GPT: {len(messages)}")
-        print("🏗️ "*40 + "\n")
-        
-        # Create streaming response
-        print("\n" + "🚀"*40)
-        print("🚀 STREAMING RESPONSE FROM GPT")
-        print("🚀"*40)
-        print("Model: gpt-5-2025-08-07")
-        print("Temperature: 0.1")
-        print("Max tokens: 16000")
-        print("🚀"*40 + "\n")
+        # Smart token management - keeps all RAG context + recent history within budget
+        messages = manage_token_budget(
+            system_message=system_message,
+            rag_context_message=context_message,
+            rag_ack_message=context_ack,
+            chat_history=chat_history,
+            max_total_input_tokens=150000  # Conservative limit for GPT-5 (leaves 34k buffer + 16k output)
+        )
         
         msg = cl.Message(content="")
         
-        # Stream chat completion
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-5-2025-08-07",
@@ -122,24 +80,26 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
             max_completion_tokens=16000
         )
         
+        finish_reason = None
+        first_token = True
         async for part in stream:
             if token := part.choices[0].delta.content or "":
+                # Remove loading message when first token arrives
+                if first_token:
+                    await loading_msg.remove()
+                    first_token = False
                 await msg.stream_token(token)
+            
+            if part.choices[0].finish_reason:
+                finish_reason = part.choices[0].finish_reason
         
         await msg.update()
         
-        print("\n" + "✨"*40)
-        print("✨ RESPONSE COMPLETED")
-        print("✨"*40)
-        print(f"Response length: {len(msg.content)} characters")
-        print("✨"*40 + "\n\n")
+        if finish_reason == "length":
+            await cl.Message(content="⚠️ *Note: The response above was truncated due to length. Try asking for a more specific subset of the data.*").send()
         
     except Exception as e:
-        print("\n" + "❌"*40)
-        print("❌ TEXT HANDLER ERROR")
-        print("❌"*40)
-        print(f"Error: {str(e)}")
-        print("❌"*40 + "\n")
+        print(f"Error in text handler: {str(e)}")
         await cl.Message(content=f"Error: {str(e)}").send()
 
 
@@ -157,47 +117,34 @@ async def generate_text_analysis(query: str, data_context: str, openai_service, 
         Text analysis string or None if failed
     """
     try:
-        print("\n" + "📝"*40)
-        print("📝 GENERATING TEXT ANALYSIS FOR VISUALIZATION")
-        print("📝"*40)
+        system_message = build_system_message(
+            "You are a data analyst providing brief text summaries. Provide ONLY plain text analysis - no images, no charts, no visualization markdown syntax, no image links. Keep it concise (2-3 sentences)."
+        )
         
-        # Build messages for text analysis
-        # Use a minimal system prompt for text analysis only
-        system_message = {
-            "role": "system",
-            "content": "You are a data analyst providing brief text summaries. Provide ONLY plain text analysis - no images, no charts, no visualization markdown syntax, no image links. Keep it concise (2-3 sentences)."
-        }
-        
-        messages = [system_message]
-        
-        # Add RAG context if available
+        context_message = None
+        context_ack = None
         if data_context and data_context != "No specific knowledge base data needed for this query.":
-            context_message = {
-                "role": "user",
-                "content": format_rag_context_message(data_context)
-            }
-            context_ack = {
-                "role": "assistant",
-                "content": "I understand. I will use this knowledge base context to answer the user's questions accurately."
-            }
-            messages.extend([context_message, context_ack])
+            context_message = build_user_message(format_rag_context_message(data_context))
+            context_ack = build_assistant_message(
+                "I understand. I will use this knowledge base context to answer the user's questions accurately."
+            )
         
-        # Add chat history
-        messages.extend(chat_history)
+        # Use token management with lower limit for this shorter task
+        messages = manage_token_budget(
+            system_message=system_message,
+            rag_context_message=context_message,
+            rag_ack_message=context_ack,
+            chat_history=chat_history,
+            max_total_input_tokens=100000  # Lower limit for brief analysis
+        )
         
-        # Add instruction to provide brief analysis
-        analysis_instruction = {
-            "role": "user",
-            "content": f"{query}\n\nPlease provide a brief TEXT ONLY analysis (2-3 sentences) of the key findings from the data. DO NOT include any images, charts, or visualization markdown. Just provide the text analysis. A visualization will be automatically generated separately."
-        }
+        analysis_instruction = build_user_message(
+            f"{query}\n\nPlease provide a brief TEXT ONLY analysis (2-3 sentences) of the key findings from the data. DO NOT include any images, charts, or visualization markdown. Just provide the text analysis. A visualization will be automatically generated separately."
+        )
         messages.append(analysis_instruction)
         
-        print("📝 Streaming text analysis from GPT-4o-mini...")
-        
-        # Create a message to stream into
         msg = cl.Message(content="")
         
-        # Get streaming response for text
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-4o-mini",
@@ -205,16 +152,16 @@ async def generate_text_analysis(query: str, data_context: str, openai_service, 
             max_completion_tokens=300
         )
         
-        # Stream the analysis
+        finish_reason = None
         async for part in stream:
             if token := part.choices[0].delta.content or "":
                 await msg.stream_token(token)
+            
+            if part.choices[0].finish_reason:
+                finish_reason = part.choices[0].finish_reason
         
         await msg.update()
         
-        print(f"✅ Text analysis streamed")
-        print("📝"*40 + "\n")
-        
     except Exception as e:
-        print(f"⚠️  Text analysis generation failed: {e}")
+        print(f"Error generating text analysis: {e}")
 

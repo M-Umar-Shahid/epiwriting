@@ -1,10 +1,8 @@
-import getRouterBasename from "@/lib/router";
+import getRouterBasename from '@/lib/router';
 
-import { ChainlitAPI } from "@chainlit/react-client";
+import { ChainlitAPI } from '@chainlit/react-client';
 
-const devServer =
-  (import.meta.env.VITE_API_URL || "https://49a61a42eb3c.ngrok-free.app") +
-  getRouterBasename();
+const devServer = 'http://localhost:8000' + getRouterBasename();
 const url = import.meta.env.DEV
   ? devServer
   : window.origin + getRouterBasename();
@@ -13,9 +11,9 @@ const serverUrl = new URL(url);
 const httpEndpoint = serverUrl.toString();
 
 const on401 = () => {
-  if (window.location.pathname !== getRouterBasename() + "/auth") {
+  if (window.location.pathname !== getRouterBasename() + '/auth') {
     // The credentials aren't correct, remove the token and redirect to login
-    window.location.href = getRouterBasename() + "/auth";
+    window.location.href = getRouterBasename() + '/auth';
   }
 };
 
@@ -30,7 +28,7 @@ class ExtendedChainlitAPI extends ChainlitAPI {
   ): Promise<{ success: boolean }> {
     const res = await this.put(`/project/thread/share`, {
       threadId,
-      isShared,
+      isShared
     });
     return res.json();
   }
@@ -43,18 +41,18 @@ class ExtendedChainlitAPI extends ChainlitAPI {
   ) {
     // Assumes the backend expects { clientType, name, url }
     return fetch(`${this.httpEndpoint}mcp`, {
-      method: "POST",
+      method: 'POST',
       headers: {
-        "Content-Type": "application/json",
-        ...(sessionId ? { "x-session-id": sessionId } : {}),
+        'Content-Type': 'application/json',
+        ...(sessionId ? { 'x-session-id': sessionId } : {})
       },
       body: JSON.stringify({
-        clientType: "streamable-http",
+        clientType: 'streamable-http',
         name,
         url,
         sessionId,
-        ...(headers ? { headers } : {}),
-      }),
+        ...(headers ? { headers } : {})
+      })
     }).then(async (res) => {
       const data = await res.json();
       return { success: res.ok, mcp: data.mcp, error: data.detail };
@@ -62,4 +60,4 @@ class ExtendedChainlitAPI extends ChainlitAPI {
   }
 }
 
-export const apiClient = new ExtendedChainlitAPI(httpEndpoint, "webapp", on401);
+export const apiClient = new ExtendedChainlitAPI(httpEndpoint, 'webapp', on401);

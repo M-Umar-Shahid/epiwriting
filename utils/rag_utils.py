@@ -36,7 +36,6 @@ def perform_rag_query(query_text: str, top_k: int = 1000, filter_dict: Optional[
         List of relevant documents from Pinecone
     """
     try:
-        # Get services using lazy initialization
         embedding_service = get_embedding_service()
         pinecone_service = get_pinecone_service()
         

@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
-import { useForm } from "react-hook-form";
-import { Button } from "@/components/ui/button";
-import { TextField } from "@/override/components/ui/textfield";
+import { useState, useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { Button } from '@/components/ui/button';
+import { TextField } from '@/override/components/ui/textfield';
 
 interface Props {
   error?: string;
@@ -25,7 +25,7 @@ export const LoginForm = ({
   onOAuthSignIn,
   callbackUrl,
   error,
-  providers = [],
+  providers = []
 }: Props) => {
   const [errorState, setErrorState] = useState(error);
   const [showPassword, setShowPassword] = useState(false);
@@ -35,33 +35,33 @@ export const LoginForm = ({
     handleSubmit,
     formState: { errors, isSubmitting },
     reset,
-    watch,
+    watch
   } = useForm<FormValues>();
 
   const onSubmit = async (data: FormValues) => {
     if (!onPasswordSignIn) return;
 
     // Clear any existing error state
-    setErrorState("");
+    setErrorState('');
 
     try {
       await onPasswordSignIn(data.email, data.password, callbackUrl);
     } catch (err: any) {
-      setErrorState(err.message || "Login failed");
+      setErrorState(err.message || 'Login failed');
     }
   };
 
   const clearError = () => {
-    setErrorState("");
+    setErrorState('');
   };
 
   // Watch form fields and clear error when user starts typing
-  const emailValue = watch("email");
-  const passwordValue = watch("password");
+  const emailValue = watch('email');
+  const passwordValue = watch('password');
 
   useEffect(() => {
     if (errorState && (emailValue || passwordValue)) {
-      setErrorState("");
+      setErrorState('');
     }
   }, [emailValue, passwordValue, errorState]);
 
@@ -73,7 +73,7 @@ export const LoginForm = ({
         label="Email"
         type="email"
         placeholder="you@example.com"
-        register={register("email", { required: "Email is required" })}
+        register={register('email', { required: 'Email is required' })}
         error={errors.email}
       />
       <TextField
@@ -81,12 +81,12 @@ export const LoginForm = ({
         label="Password"
         type="password"
         placeholder="••••••••"
-        register={register("password", { required: "Password is required" })}
+        register={register('password', { required: 'Password is required' })}
         error={errors.password}
         showPasswordToggle={true}
       />
       <Button type="submit" className="w-full" disabled={isSubmitting}>
-        {isSubmitting ? "Signing In..." : "Sign In"}
+        {isSubmitting ? 'Signing In...' : 'Sign In'}
       </Button>
 
       {/* OAuth buttons if needed */}

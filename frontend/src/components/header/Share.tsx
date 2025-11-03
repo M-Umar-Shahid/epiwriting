@@ -21,7 +21,12 @@ export default function ShareButton() {
   const threadSharingReady = Boolean((config as any)?.threadSharing);
 
   // Only show the button if messages, persistence is on, and feature is ready
-  if (!hasMessage(messages) || !dataPersistence || !threadId || !threadSharingReady)
+  if (
+    !hasMessage(messages) ||
+    !dataPersistence ||
+    !threadId ||
+    !threadSharingReady
+  )
     return null;
 
   return (

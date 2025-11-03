@@ -47,15 +47,6 @@ class OpenAIService:
             return (True, None, False)  # Default to RAG without filters
         
         try:
-            print("\n" + "🤖"*40)
-            print("🤖 OPENAI SERVICE - ANALYZE_QUERY START")
-            print("🤖"*40)
-            print(f"Query text: {query_text}")
-            print(f"Chat history provided: {bool(chat_history and len(chat_history) > 0)}")
-            if chat_history:
-                print(f"Chat history length: {len(chat_history)} messages")
-            print("🤖"*40 + "\n")
-            
             # Format chat history for the prompt
             history_text = ""
             if chat_history and len(chat_history) > 0:
@@ -68,40 +59,15 @@ class OpenAIService:
                 
                 if history_messages:
                     history_text = "\n".join(history_messages)
-                    
-                print("\n" + "📝"*40)
-                print("📝 FORMATTED HISTORY FOR PROMPT")
-                print("📝"*40)
-                print(f"History messages formatted: {len(history_messages)}")
-                if history_text:
-                    history_preview = history_text[:300].replace("\n", " ") + "..." if len(history_text) > 300 else history_text.replace("\n", " ")
-                    print(f"History text preview: {history_preview}")
-                print("📝"*40 + "\n")
             
             # Get the query analysis prompt with full history context
             analysis_prompt = get_query_analysis_prompt(query_text, history_text)
-            
-            print("\n" + "📄"*40)
-            print("📄 ANALYSIS PROMPT GENERATED")
-            print("📄"*40)
-            print(f"Prompt length: {len(analysis_prompt)} characters")
-            prompt_preview = analysis_prompt[:400].replace("\n", " ") + "..." if len(analysis_prompt) > 400 else analysis_prompt.replace("\n", " ")
-            print(f"Prompt preview: {prompt_preview}")
-            print("📄"*40 + "\n")
             
             # Simple message structure for analysis
             messages = [
                 {"role": "system", "content": "You are a helpful assistant that analyzes user queries and makes structured decisions based on the conversation context. Return only valid JSON."},
                 {"role": "user", "content": analysis_prompt}
             ]
-            
-            print("\n" + "🔮"*40)
-            print("🔮 CALLING GPT-4O-MINI FOR ANALYSIS")
-            print("🔮"*40)
-            print("Model: gpt-4o-mini")
-            print("Temperature: 0.1")
-            print("Response format: JSON")
-            print("🔮"*40 + "\n")
             
             response = await self.client.chat.completions.create(
                 model="gpt-4o-mini",
@@ -112,13 +78,6 @@ class OpenAIService:
             
             # Parse the response
             raw_response = response.choices[0].message.content
-            
-            print("\n" + "📦"*40)
-            print("📦 RAW GPT RESPONSE")
-            print("📦"*40)
-            print(f"Response: {raw_response}")
-            print("📦"*40 + "\n")
-            
             result = json.loads(raw_response)
             
             # Extract the three decisions
@@ -132,24 +91,10 @@ class OpenAIService:
                 if not filters:
                     filters = None
             
-            print("\n" + "🎯"*40)
-            print("🎯 FINAL ANALYSIS DECISIONS")
-            print("🎯"*40)
-            print(f"  query_text: {query_text}")
-            print(f"  needs_rag: {needs_rag}")
-            print(f"  filters: {filters}")
-            print(f"  needs_visualization: {needs_visualization}")
-            print("🎯"*40 + "\n")
-            
             return (needs_rag, filters, needs_visualization)
                 
         except Exception as e:
-            print("\n" + "❌"*40)
-            print("❌ ANALYZE_QUERY ERROR")
-            print("❌"*40)
-            print(f"Error: {e}")
-            print("Returning defaults: (True, None, False)")
-            print("❌"*40 + "\n")
+            print(f"Error in analyze_query: {e}")
             return (True, None, False)  # Default to RAG without filters
     
     async def generate_chart_config(
@@ -218,13 +163,6 @@ For choropleth maps (geographic data by state/country):
 }}"""
 
         try:
-            print("\n" + "📊"*40)
-            print("📊 GENERATING CHART CONFIG")
-            print("📊"*40)
-            print(f"User query: {user_query}")
-            print(f"Data context length: {len(data_context)} chars")
-            print("📊"*40 + "\n")
-            
             resp = await self.client.chat.completions.create(
                 model="gpt-4o-mini",
                 messages=[{"role": "user", "content": prompt}],
@@ -232,16 +170,9 @@ For choropleth maps (geographic data by state/country):
                 response_format={"type": "json_object"},
             )
             raw = resp.choices[0].message.content.strip()
-            
-            print("\n" + "✅"*40)
-            print("✅ CHART CONFIG GENERATED")
-            print("✅"*40)
-            print(f"Response: {raw[:200]}..." if len(raw) > 200 else raw)
-            print("✅"*40 + "\n")
-            
             return json.loads(raw)
         except Exception as e:
-            print(f"\n❌ Chart config error: {e}\n")
+            print(f"Error generating chart config: {e}")
             return None
     
     def generate_image(self, prompt: str, size: str = "1792x1024") -> Optional[Dict[str, Any]]:
@@ -267,17 +198,7 @@ For choropleth maps (geographic data by state/country):
         )
         
         try:
-            print("\n" + "🎨"*40)
-            print("🎨 OPENAI SERVICE - GENERATE_IMAGE START")
-            print("🎨"*40)
-            print(f"Prompt: {prompt[:200]}..." if len(prompt) > 200 else prompt)
-            print(f"Size: {size}")
-            print(f"Model: gpt-image-1")
-            print(f"Quality: High")
-            print("🎨"*40 + "\n")
-            
             # Direct synchronous call with HD quality
-            print("📞 Calling OpenAI Image API...")
             image_response = self.image_client.images.generate(
                 model="gpt-image-1",
                 prompt=enhanced_prompt,
@@ -286,40 +207,19 @@ For choropleth maps (geographic data by state/country):
                 n=1
             )
             
-            print("✓ Image API call completed")
-            
             # Handle both URL and base64 cases
             image_data = image_response.data[0]
             
-            print("\n" + "🔍"*40)
-            print("🔍 ANALYZING IMAGE RESPONSE")
-            print("🔍"*40)
-            print(f"Has URL attribute: {hasattr(image_data, 'url')}")
-            print(f"Has b64_json attribute: {hasattr(image_data, 'b64_json')}")
-            
             if hasattr(image_data, "url") and image_data.url:
-                print(f"✅ Image returned as URL")
-                print(f"URL: {image_data.url}")
-                print("🔍"*40 + "\n")
                 return {"type": "url", "data": image_data.url}
             elif hasattr(image_data, "b64_json") and image_data.b64_json:
-                print(f"✅ Image returned as base64")
-                print(f"Base64 length: {len(image_data.b64_json)} characters")
-                print("🔍"*40 + "\n")
                 image_bytes = base64.b64decode(image_data.b64_json)
                 return {"type": "content", "data": image_bytes}
             
-            print("❌ No valid image data in response")
-            print("🔍"*40 + "\n")
             return None
                 
         except Exception as e:
-            print("\n" + "❌"*40)
-            print("❌ GENERATE_IMAGE ERROR")
-            print("❌"*40)
-            print(f"Error: {e}")
-            print(f"Error type: {type(e).__name__}")
-            print("❌"*40 + "\n")
+            print(f"Error generating image: {e}")
             return None
     
     async def stream_chat_completion(
@@ -351,9 +251,10 @@ For choropleth maps (geographic data by state/country):
             "stream": True,
         }
         
-        # GPT-5 has limited parameter support - only supports default values
+        # GPT-5 has limited parameter support - does NOT support max_tokens or max_completion_tokens
         if "gpt-5" in model.lower():
-            # GPT-5: Use defaults only (temperature=1, no max_tokens limit)
+            # GPT-5: No token limit parameter supported - uses model default (~32k output)
+            # Temperature is also ignored by GPT-5, uses default
             pass
         else:
             # Other models: Support custom temperature and max_tokens
