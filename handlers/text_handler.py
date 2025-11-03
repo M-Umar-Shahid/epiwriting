@@ -7,6 +7,7 @@ import chainlit as cl
 import asyncio
 from services.openai import get_openai_service
 from utils.prompts import get_system_instructions, format_rag_context_message
+from services.db_service import get_db_pool
 from utils.rag_utils import perform_rag_query, format_context_for_openai
 from utils.message_utils import (
     build_system_message,
@@ -51,8 +52,32 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
         await loading_msg.update()
         await asyncio.sleep(1.5)  # Give user time to see the generating message
         
-        # Build message components
-        system_message = build_system_message(get_system_instructions())
+        # Determine system prompt based on selected chat profile (disease)
+        selected_profile = cl.user_session.get("chat_profile")
+        system_prompt = None
+        if selected_profile:
+            try:
+                pool = await get_db_pool()
+                query_prompt = """
+                    SELECT d."systemPrompt" FROM "Disease" d
+                    WHERE lower(d.name) = lower($1)
+                    LIMIT 1
+                """
+                async with pool.acquire() as conn:
+                    row = await conn.fetchrow(query_prompt, selected_profile)
+                    if row and row.get("systemPrompt"):
+                        system_prompt = row.get("systemPrompt")
+            except Exception as e:
+                print(f"Warning: failed to fetch system prompt for profile '{selected_profile}': {e}")
+        
+        if system_prompt:
+            print(f"Using system prompt for profile '{selected_profile}': {system_prompt[:200]}{'...' if len(system_prompt) > 200 else ''}")
+            system_message = build_system_message(system_prompt)
+        else:
+            # Fallback to default instructions
+            default_prompt = get_system_instructions()
+            print("Using default system instructions (no custom prompt found)")
+            system_message = build_system_message(default_prompt)
         
         context_message = None
         context_ack = None

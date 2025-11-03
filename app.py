@@ -1,6 +1,7 @@
 import chainlit as cl
 from handlers.auth_handler import auth_callback as auth_handler
 from handlers.chat_handler import handle_message
+from handlers.profile_handler import chat_profile as build_chat_profiles
 from utils.constants import DISCLAIMER, WELCOME_MESSAGE
 import os
 
@@ -8,6 +9,12 @@ import os
 async def auth_callback(username: str, password: str):
     """Authentication callback"""
     return await auth_handler(username, password)
+
+
+@cl.set_chat_profiles
+async def chat_profile(current_user: cl.User):
+    """Delegate to profile handler to build chat profiles."""
+    return await build_chat_profiles(current_user)
 
 
 @cl.on_chat_start
