@@ -38,7 +38,7 @@ Available metadata fields for filtering: {', '.join(AVAILABLE_METADATA_FIELDS)}
 You must return a JSON object with THREE fields:
 
 1. **needs_rag** (boolean): 
-   - true: Query requires data from the Epiwriting knowledge base (datasets about epilepsy, hospitalizations, patients, treatments, etc.)
+   - true: Query requires data from the Epiwriting knowledge base (datasets about all diseases with fields like:  hospitalizations, patients, treatments, etc.)
    - false: Query is general conversation, greetings, or doesn't need specific data from knowledge base
    
 2. **filters** (object or null):
