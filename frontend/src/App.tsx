@@ -50,23 +50,46 @@ function App() {
   }, [userEnv, isAuthenticated, connect, isReady, chatProfileOk]);
 
   useEffect(() => {
-    if (
-      !configLoaded ||
-      !config ||
-      !config.chatProfiles?.length ||
-      chatProfile
-    ) {
+    if (!configLoaded || !config || !config.chatProfiles?.length) {
       return;
     }
 
-    const defaultChatProfile = config.chatProfiles.find(
-      (profile) => profile.default
-    );
+    // Check sessionStorage for selected disease name
+    const selectedDiseaseName = sessionStorage.getItem('selectedDiseaseName');
 
-    if (defaultChatProfile) {
-      setChatProfile(defaultChatProfile.name);
-    } else {
-      setChatProfile(config.chatProfiles[0].name);
+    // If we have a selected disease name and either no profile is set or it's not the right one
+    if (selectedDiseaseName) {
+      const selectedProfile = config.chatProfiles.find(
+        (profile) => profile.name === selectedDiseaseName
+      );
+
+      if (selectedProfile) {
+        // Only set if no profile is selected or if the current profile doesn't match
+        if (!chatProfile || chatProfile !== selectedProfile.name) {
+          setChatProfile(selectedProfile.name);
+          // Clear sessionStorage after successfully setting the profile
+          sessionStorage.removeItem('selectedDiseaseName');
+          return;
+        } else {
+          // Profile is already set correctly, just clear sessionStorage
+          sessionStorage.removeItem('selectedDiseaseName');
+          return;
+        }
+      }
+    }
+
+    // If no profile is selected and no selectedDiseaseName in sessionStorage
+    if (!chatProfile) {
+      // Try default profile first
+      const defaultChatProfile = config.chatProfiles.find(
+        (profile) => profile.default
+      );
+
+      if (defaultChatProfile) {
+        setChatProfile(defaultChatProfile.name);
+      } else {
+        setChatProfile(config.chatProfiles[0].name);
+      }
     }
   }, [configLoaded, config, chatProfile, setChatProfile]);
 

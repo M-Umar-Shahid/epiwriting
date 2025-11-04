@@ -279,7 +279,7 @@ def process_and_ingest(
         print(f"{'='*60}\n")
         
         # Normalize disease name for namespace
-        final_namespace = "epilepsy_outpatients"
+        final_namespace = "epilepsy_outpatients_drug_distribution"
         print(f"Final namespace: {final_namespace}")
         
         # Group rows into chunks for embedding
@@ -375,12 +375,52 @@ def process_and_ingest(
         # Sort vectors by chunk_index to maintain order
         all_vectors.sort(key=lambda v: v["metadata"]["chunk_index"])
         
-        # Upsert all vectors in batches
-        print(f"\nUpserting {len(all_vectors)} vectors to Pinecone in batches of {batch_size}...")
+        # Upsert all vectors in batches with retry logic for 403 errors
+        total_batches = (len(all_vectors) - 1) // batch_size + 1
+        print(f"\nUpserting {len(all_vectors)} vectors to Pinecone in batches of {batch_size} ({total_batches} batches)...")
+        
+        failed_batches = []
         for i in range(0, len(all_vectors), batch_size):
             batch = all_vectors[i:i + batch_size]
-            pinecone_service.upsert_vectors_batch(batch, namespace=final_namespace)
-            print(f"  Upserted batch {i//batch_size + 1}/{(len(all_vectors)-1)//batch_size + 1}")
+            batch_num = i // batch_size + 1
+            
+            # Retry logic for upsert with exponential backoff
+            max_upsert_retries = 3
+            success = False
+            for attempt in range(max_upsert_retries):
+                try:
+                    pinecone_service.upsert_vectors_batch(batch, namespace=final_namespace)
+                    print(f"  ✓ Upserted batch {batch_num}/{total_batches}")
+                    success = True
+                    break
+                except Exception as e:
+                    error_str = str(e)
+                    is_forbidden = "403" in error_str or "Forbidden" in error_str
+                    
+                    if is_forbidden and attempt < max_upsert_retries - 1:
+                        wait_time = (2 ** attempt) * 2  # 2s, 4s, 8s
+                        print(f"  ⚠️  Batch {batch_num}: 403 Forbidden, retrying in {wait_time}s (attempt {attempt + 1}/{max_upsert_retries})...")
+                        time.sleep(wait_time)
+                        continue
+                    else:
+                        print(f"  ✗ Batch {batch_num}: Failed after retries - {str(e)[:100]}")
+                        failed_batches.append((batch_num, batch, str(e)))
+                        break
+            
+            if not success:
+                # Small delay before trying next batch
+                time.sleep(1)
+        
+        if failed_batches:
+            print(f"\n⚠️  {len(failed_batches)} batches failed to upsert. Retrying failed batches...")
+            for batch_num, batch, error_msg in failed_batches:
+                try:
+                    time.sleep(5)  # Longer wait before retry
+                    pinecone_service.upsert_vectors_batch(batch, namespace=final_namespace)
+                    print(f"  ✓ Successfully upserted batch {batch_num} on retry")
+                except Exception as e:
+                    print(f"  ✗ Batch {batch_num} failed again: {str(e)[:100]}")
+                    print(f"    WARNING: Batch {batch_num} will not be in Pinecone")
         
         print(f"✓ Successfully ingested {len(all_vectors)} embedding chunks for {disease}")
         print(f"  (representing {len(rows)} total rows)")
@@ -409,7 +449,7 @@ def main():
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=300,
+        default=500,
         help="Batch size for Pinecone upsert batches (default: 400)"
     )
     parser.add_argument(
@@ -425,7 +465,7 @@ def main():
     parser.add_argument(
         "--max-workers",
         type=int,
-        default=50,
+        default=200,
         help="Number of parallel threads for embedding creation (default: 60, safe for 10k RPM limit. Use lower (30-40) if hitting rate limits.)"
     )
     

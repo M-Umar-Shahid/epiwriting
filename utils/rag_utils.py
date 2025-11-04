@@ -3,6 +3,7 @@ RAG (Retrieval-Augmented Generation) utility functions
 """
 
 from typing import List, Dict, Any, Optional
+import chainlit as cl
 from vectorstore import get_embedding_service, get_pinecone_service
 
 
@@ -42,8 +43,21 @@ def perform_rag_query(query_text: str, top_k: int = 1000, filter_dict: Optional[
         # Create embedding for query
         query_embedding = embedding_service.create_embedding(query_text)
         
-        # Get all available namespaces dynamically
-        namespaces = pinecone_service.get_all_namespaces()
+        # Figure out relevant namespaces for the selected disease profile
+        selected_profile = cl.user_session.get("chat_profile")
+        disease_name = (selected_profile or "").strip()
+        normalized_prefix = disease_name.lower().replace(" ", "_") if disease_name else ""
+        
+        # Get all namespaces and filter to relevant ones
+        all_namespaces = pinecone_service.get_all_namespaces()
+        if normalized_prefix:
+            namespaces = [ns for ns in all_namespaces if ns.startswith(normalized_prefix)]
+        else:
+            namespaces = all_namespaces
+        
+        print(f"Selected profile: '{disease_name}', normalized prefix: '{normalized_prefix}'")
+        print(f"All namespaces: {all_namespaces}")
+        print(f"Filtered namespaces (to be searched): {namespaces}")
         
         if not namespaces:
             print("Warning: No namespaces found in the index")

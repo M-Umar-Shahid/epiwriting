@@ -36,7 +36,7 @@ export default function ThreadOptions({
           id="thread-options"
           className={cn(
             buttonVariants({ variant: 'ghost', size: 'icon' }),
-            'focus:ring-0 focus:ring-offset-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-muted-foreground',
+            'focus:ring-0 focus:ring-offset-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground hover:text-foreground',
             className
           )}
         >
@@ -54,7 +54,8 @@ export default function ThreadOptions({
           <Translator path="threadHistory.thread.menu.rename" />
           <Pencil className="ml-auto" />
         </DropdownMenuItem>
-        {onShare && (
+        {/* TEMPORARILY DISABLED: Share option */}
+        {/* {onShare && (
           <DropdownMenuItem
             id="share-thread"
             onClick={(e) => {
@@ -65,7 +66,7 @@ export default function ThreadOptions({
             <Translator path="threadHistory.thread.menu.share" />
             <Share2 className="ml-auto" />
           </DropdownMenuItem>
-        )}
+        )} */}
         <DropdownMenuItem
           id="delete-thread"
           onClick={(e) => {

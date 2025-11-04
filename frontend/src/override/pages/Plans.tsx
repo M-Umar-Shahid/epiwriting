@@ -1,22 +1,22 @@
-import { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, Check } from "lucide-react";
-import { toast } from "@/override/components/ui/toaster";
-import { useAuth } from "@chainlit/react-client";
-import api from "@/override/api/apiClient";
-import { ICheckoutResponse, IDisease } from "@/override/types/disease";
-import { IPlan } from "@/override/types/plan";
+import { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { ArrowLeft, Check } from 'lucide-react';
+import { toast } from '@/override/components/ui/toaster';
+import { useAuth } from '@chainlit/react-client';
+import api from '@/override/api/apiClient';
+import { ICheckoutResponse, IDisease } from '@/override/types/disease';
+import { IPlan } from '@/override/types/plan';
 import {
   PLANS_ENDPOINT,
-  STRIPE_CHECKOUT_ENDPOINT,
-} from "@/override/lib/constants";
-import { Currency, Interval } from "@/override/types/enums";
-import { useUserLocationCurrency } from "@/override/hooks/useUserLocationCurrency";
-import Loader from "@/override/components/ui/Loader";
-import { useDelayedLoader } from "@/override/hooks/useDelayedLoader";
+  STRIPE_CHECKOUT_ENDPOINT
+} from '@/override/lib/constants';
+import { Currency, Interval } from '@/override/types/enums';
+import { useUserLocationCurrency } from '@/override/hooks/useUserLocationCurrency';
+import Loader from '@/override/components/ui/Loader';
+import { useDelayedLoader } from '@/override/hooks/useDelayedLoader';
 
 const Plans = () => {
   const { user } = useAuth();
@@ -36,7 +36,7 @@ const Plans = () => {
         );
         setDisease(diseaseData);
       } catch (error) {
-        toast.error("Failed to load disease information");
+        toast.error('Failed to load disease information');
       } finally {
         setLoading(false);
       }
@@ -46,15 +46,15 @@ const Plans = () => {
 
   // Currency formatter
   const formatCurrency = (val: string) =>
-    new Intl.NumberFormat(currency === "usd" ? "en-US" : "pt-BR", {
-      style: "currency",
-      currency: currency.toUpperCase(),
+    new Intl.NumberFormat(currency === 'usd' ? 'en-US' : 'pt-BR', {
+      style: 'currency',
+      currency: currency.toUpperCase()
     }).format(parseFloat(val));
 
   // Handle checkout redirect using API client
   const handleProceedToPayment = async () => {
-    if (!selectedPlan) return toast.error("Select a plan first");
-    if (!user?.identifier) return toast.error("User email not found");
+    if (!selectedPlan) return toast.error('Select a plan first');
+    if (!user?.identifier) return toast.error('User email not found');
     if (isProcessing) return;
 
     setIsProcessing(true);
@@ -62,7 +62,7 @@ const Plans = () => {
     try {
       const priceId = selectedPlan.price[currency].stripePriceId;
       if (!priceId) {
-        toast.error("Stripe price ID missing");
+        toast.error('Stripe price ID missing');
         setIsProcessing(false);
         return;
       }
@@ -71,7 +71,7 @@ const Plans = () => {
         price_id: priceId,
         customer_email: user.identifier,
         disease_id: diseaseId,
-        timestamp: Date.now(),
+        timestamp: Date.now()
       };
 
       const data: ICheckoutResponse = await api.post<ICheckoutResponse>(
@@ -82,15 +82,15 @@ const Plans = () => {
       if (data.url) {
         window.location.href = data.url;
       } else {
-        toast.error("Failed to create checkout session");
+        toast.error('Failed to create checkout session');
         setIsProcessing(false);
       }
     } catch (error) {
-      console.error("Checkout error:", error);
+      console.error('Checkout error:', error);
       toast.error(
         error instanceof Error
           ? error.message
-          : "Error creating checkout session"
+          : 'Error creating checkout session'
       );
       setIsProcessing(false);
     }
@@ -127,8 +127,9 @@ const Plans = () => {
         <div className="container mx-auto px-4 py-4">
           <Button
             variant="ghost"
-            onClick={() => navigate("/dashboard")}
+            onClick={() => navigate('/dashboard')}
             size="sm"
+            className="hover:bg-primary hover:text-primary-foreground"
           >
             <ArrowLeft className="w-4 h-4 mr-2" />
             Back
@@ -153,42 +154,42 @@ const Plans = () => {
               const price = plan.price[currency];
               const label =
                 plan.interval === Interval.YEAR
-                  ? "Yearly"
+                  ? 'Yearly'
                   : plan.interval === Interval.MONTH && plan.intervalCount === 6
-                  ? "6-Month"
-                  : "Monthly";
+                    ? '6-Month'
+                    : 'Monthly';
 
               const isSelected = selectedPlan === plan;
 
               const perMonth =
-                plan.interval === "year"
+                plan.interval === 'year'
                   ? parseFloat(price.price) / 12
-                  : plan.interval === "month" && plan.intervalCount === 6
-                  ? parseFloat(price.price) / 6
-                  : parseFloat(price.price);
+                  : plan.interval === 'month' && plan.intervalCount === 6
+                    ? parseFloat(price.price) / 6
+                    : parseFloat(price.price);
 
               const billingNote =
                 plan.interval === Interval.YEAR
                   ? `Billed annually (${formatCurrency(price.price)} total)`
                   : plan.interval === Interval.MONTH && plan.intervalCount === 6
-                  ? `Billed every 6 months (${formatCurrency(
-                      price.price
-                    )} total)`
-                  : "Billed monthly";
+                    ? `Billed every 6 months (${formatCurrency(
+                        price.price
+                      )} total)`
+                    : 'Billed monthly';
 
               return (
                 <Card
                   key={`${plan.interval}-${plan.intervalCount}`}
                   onClick={() => !isProcessing && setSelectedPlan(plan)}
                   className={`relative cursor-pointer transition-all duration-300 p-6 text-center ${
-                    isProcessing ? "opacity-50 cursor-not-allowed" : ""
+                    isProcessing ? 'opacity-50 cursor-not-allowed' : ''
                   } ${
                     isSelected
-                      ? "ring-2 ring-primary shadow-lg scale-105"
-                      : "hover:shadow-md hover:scale-102"
+                      ? 'ring-2 ring-primary shadow-lg scale-105'
+                      : 'hover:shadow-md hover:scale-102'
                   }`}
                 >
-                  {plan.interval === "year" && (
+                  {plan.interval === 'year' && (
                     <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
                       <Badge className="bg-accent text-accent-foreground">
                         Best Value
@@ -234,14 +235,14 @@ const Plans = () => {
                 <span>Plan:</span>
                 <span>
                   {selectedPlan.intervalCount === 1
-                    ? ""
+                    ? ''
                     : `${selectedPlan.intervalCount} `}
-                  {selectedPlan.interval === "year"
-                    ? "Yearly"
-                    : selectedPlan.interval === "month" &&
-                      selectedPlan.intervalCount === 6
-                    ? "Months"
-                    : "Monthly"}
+                  {selectedPlan.interval === 'year'
+                    ? 'Yearly'
+                    : selectedPlan.interval === 'month' &&
+                        selectedPlan.intervalCount === 6
+                      ? 'Months'
+                      : 'Monthly'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -255,7 +256,7 @@ const Plans = () => {
                 onClick={handleProceedToPayment}
                 disabled={isProcessing}
               >
-                {isProcessing ? "Processing..." : "Proceed to Payment"}
+                {isProcessing ? 'Processing...' : 'Proceed to Payment'}
               </Button>
             </Card>
           )}

@@ -3,7 +3,7 @@ Authentication handler for Epiwriting application
 """
 
 import chainlit as cl
-from services.db_service import get_db_pool, init_db_pool
+from services.db_service import get_db_pool
 from passlib.context import CryptContext
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")

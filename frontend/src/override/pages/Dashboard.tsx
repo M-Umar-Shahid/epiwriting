@@ -234,9 +234,13 @@ const Dashboard = () => {
             const handleCardClick = () => {
               if (
                 ['active', 'cancelled_active', 'renewing_soon'].includes(status)
-              )
+              ) {
+                // Store selected disease name in sessionStorage
+                sessionStorage.setItem('selectedDiseaseName', disease.name);
                 navigate(`/`);
-              else navigate(`/plans/${disease.id}`);
+              } else {
+                navigate(`/plans/${disease.id}`);
+              }
             };
 
             return (
@@ -304,6 +308,23 @@ const Dashboard = () => {
                     variant="ghost"
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (
+                        status === 'active' ||
+                        status === 'cancelled_active' ||
+                        status === 'renewing_soon'
+                      ) {
+                        // Store selected disease name in sessionStorage
+                        sessionStorage.setItem(
+                          'selectedDiseaseName',
+                          disease.name
+                        );
+                        navigate(`/`);
+                      } else {
+                        navigate(`/plans/${disease.id}`);
+                      }
+                    }}
                   >
                     {status === 'active' || status === 'cancelled_active'
                       ? 'Open Chatbot →'
