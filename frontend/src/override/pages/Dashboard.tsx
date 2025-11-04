@@ -281,7 +281,7 @@ const Dashboard = () => {
                 </div>
 
                 {/* Description */}
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground truncate">
                   {disease.description}
                 </p>
 

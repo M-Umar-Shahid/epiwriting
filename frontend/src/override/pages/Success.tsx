@@ -42,7 +42,7 @@ const Success = () => {
 
         <div className="mb-8 text-foreground">
           <p className="text-sm opacity-75">
-            Redirecting to dashboard in{' '}
+            Redirecting to Chat Screen in{' '}
             <span className="font-bold text-lg text-primary">{countdown}</span>{' '}
             seconds...
           </p>

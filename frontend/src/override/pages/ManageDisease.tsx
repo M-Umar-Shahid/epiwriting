@@ -26,16 +26,20 @@ export default function DiseasesList() {
   }, []);
 
   return (
-    <div className="p-6 min-h-screen bg-background text-foreground transition-colors duration-300">
-      <div className="max-w-4xl mx-auto">
-        {/* Back Button */}
-        <button
-          onClick={() => navigate("/dashboard")}
-          className="flex items-center text-sm text-muted-foreground hover:text-primary transition-colors mb-6"
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Dashboard
-        </button>
+    <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
+      <div className="mx-auto">
+        <header className="border-b bg-card/50 backdrop-blur-sm">
+          <div className="container mx-auto px-4 py-4">
+            <Button
+              variant="ghost"
+              onClick={() => navigate("/dashboard")}
+              size="sm"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+          </div>
+        </header>
 
         {/* Header */}
         <div className="flex items-center justify-center mb-6">
