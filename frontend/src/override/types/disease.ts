@@ -12,6 +12,16 @@ export interface IDisease {
   plans: IPlan[];
 }
 
+export interface IAdminDisease {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  isVisible: boolean;
+  systemPrompt: string;
+  plans: IPlan[];
+}
+
 export interface ICheckoutRequest {
   price_id: string;
   customer_email: string;
