@@ -43,7 +43,7 @@ export const TextField = ({
             type="button"
             variant="ghost"
             size="sm"
-            className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 p-0"
+            className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 p-0 hover:bg-primary hover:text-primary-foreground"
             onClick={() => setShowPassword(!showPassword)}
           >
             {showPassword ? (

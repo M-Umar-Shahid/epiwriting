@@ -144,7 +144,12 @@ const Dashboard = () => {
               </Button>
             )}
 
-            <Button variant="ghost" onClick={handleLogout} size="sm" className="hover:bg-red-500">
+            <Button
+              variant="ghost"
+              onClick={handleLogout}
+              size="sm"
+              className="hover:bg-primary hover:text-primary-foreground"
+            >
               <LogOut className="w-4 h-4 mr-2" />
               Logout
             </Button>

@@ -50,6 +50,7 @@ export default function ThreadOptions({
             e.stopPropagation();
             onRename();
           }}
+          className="hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground"
         >
           <Translator path="threadHistory.thread.menu.rename" />
           <Pencil className="ml-auto" />

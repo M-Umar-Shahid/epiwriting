@@ -63,7 +63,7 @@ export default function Cancel() {
           <Button
             onClick={() => navigate('/dashboard')}
             variant="outline"
-            className="w-full"
+            className="w-full hover:bg-primary hover:text-primary-foreground"
           >
             <ArrowLeft className="mr-2 w-4 h-4" />
             Back to Dashboard

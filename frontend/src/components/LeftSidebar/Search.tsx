@@ -97,7 +97,7 @@ export default function SearchChats() {
               onClick={() => setOpen(!open)}
               size="icon"
               variant="ghost"
-              className="text-muted-foreground hover:text-muted-foreground"
+              className="text-muted-foreground hover:text-primary"
             >
               <Search className="!size-5" />
             </Button>
@@ -136,7 +136,7 @@ export default function SearchChats() {
               >
                 {monthThreads.map((thread) => (
                   <CommandItem
-                    className="cursor-pointer"
+                    className="cursor-pointer hover:bg-primary hover:text-primary-foreground data-[selected=true]:bg-primary data-[selected=true]:text-primary-foreground"
                     key={`${searchQuery}-${thread.id}`}
                     value={`${searchQuery}-${thread.id}`}
                     onSelect={() => {

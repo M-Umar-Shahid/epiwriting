@@ -44,7 +44,10 @@ export default function UserNav() {
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => logout(true)}>
+        <DropdownMenuItem
+          onClick={() => logout(true)}
+          className="focus:bg-primary focus:text-primary-foreground"
+        >
           <Translator path="navigation.user.menu.logout" />
           <LogOut className="ml-auto" />
         </DropdownMenuItem>
