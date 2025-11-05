@@ -75,9 +75,6 @@ const Dashboard = () => {
             user.identifier
           )}`
         );
-
-        console.log(data);
-
         setSubscriptions(data);
       } catch (err: any) {
         console.error('Failed to fetch subscriptions:', err);
@@ -141,12 +138,13 @@ const Dashboard = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => navigate('/admin/diseases')}
+                className="hover:bg-primary hover:text-primary-foreground"
               >
-                Manage Chatbots
+                Manage Diseases
               </Button>
             )}
 
-            <Button variant="ghost" onClick={handleLogout} size="sm">
+            <Button variant="ghost" onClick={handleLogout} size="sm" className="hover:bg-red-500">
               <LogOut className="w-4 h-4 mr-2" />
               Logout
             </Button>
@@ -327,7 +325,7 @@ const Dashboard = () => {
                     }}
                   >
                     {status === 'active' || status === 'cancelled_active'
-                      ? 'Open Chatbot →'
+                      ? 'Open Chat →'
                       : 'View Plans →'}
                   </Button>
                 </div>

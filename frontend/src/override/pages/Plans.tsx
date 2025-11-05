@@ -32,8 +32,9 @@ const Plans = () => {
     const fetchDisease = async () => {
       try {
         const diseaseData: IDisease = await api.get<IDisease>(
-          `${PLANS_ENDPOINT}/${diseaseId}`
+          PLANS_ENDPOINT.replace(':diseaseId', diseaseId!)
         );
+
         setDisease(diseaseData);
       } catch (error) {
         toast.error('Failed to load disease information');
@@ -191,7 +192,7 @@ const Plans = () => {
                 >
                   {plan.interval === 'year' && (
                     <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
-                      <Badge className="bg-accent text-accent-foreground">
+                      <Badge className="bg-primary/80 text-accent-foreground">
                         Best Value
                       </Badge>
                     </div>

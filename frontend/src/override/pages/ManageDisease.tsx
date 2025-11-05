@@ -1,20 +1,20 @@
 import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { IDisease } from "@/override/types/disease";
+import { IAdminDisease } from "@/override/types/disease";
 import api from "@/override/api/apiClient";
 import { ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Loader2, ArrowLeft } from "lucide-react";
 
 export default function DiseasesList() {
-  const [diseases, setDiseases] = useState<IDisease[]>([]);
+  const [diseases, setDiseases] = useState<IAdminDisease[]>([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
     const fetchDiseases = async () => {
       try {
-        const data = await api.get(ADMIN_DISEASES_ENDPOINT);
+        const data = await api.get<IAdminDisease[]>(ADMIN_DISEASES_ENDPOINT);
         setDiseases(data);
       } catch (err) {
         console.error("Failed to fetch diseases:", err);
@@ -26,14 +26,15 @@ export default function DiseasesList() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
-      <div className="mx-auto">
+    <div className="min-h-screen bg-background text-foreground transition-colors duration-300 mx-auto px-4 py-4">
+      <div className="mx-auto max-w-5xl">
         <header className="border-b bg-card/50 backdrop-blur-sm">
-          <div className="container mx-auto px-4 py-4">
+          <div className="container py-2">
             <Button
               variant="ghost"
               onClick={() => navigate("/dashboard")}
               size="sm"
+              className="hover:bg-primary hover:text-primary-foreground"
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
               Back
@@ -41,8 +42,7 @@ export default function DiseasesList() {
           </div>
         </header>
 
-        {/* Header */}
-        <div className="flex items-center justify-center mb-6">
+        <div className="flex items-center justify-center mb-6 space-y-2">
           <h1 className="text-2xl font-semibold tracking-tight">All Diseases</h1>
         </div>
 

@@ -21,8 +21,9 @@ const Success = () => {
       if (diseaseId) {
         try {
           const disease: IDisease = await api.get<IDisease>(
-            `${PLANS_ENDPOINT}/${diseaseId}`
+            PLANS_ENDPOINT.replace(':diseaseId', diseaseId)
           );
+
           setDiseaseName(disease.name);
         } catch (error) {
           console.error('Failed to fetch disease name:', error);
