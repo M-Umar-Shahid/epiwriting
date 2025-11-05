@@ -24,9 +24,8 @@ declare global {
   }
 }
 
-function App() {
+function MainApp() {
   const { config } = useConfig();
-
   const { isAuthenticated, data, isReady } = useAuth();
   const userEnv = useRecoilValue(userEnvState);
   const { connect, chatProfile, setChatProfile } = useChatSession();
@@ -54,33 +53,26 @@ function App() {
       return;
     }
 
-    // Check sessionStorage for selected disease name
     const selectedDiseaseName = sessionStorage.getItem('selectedDiseaseName');
 
-    // If we have a selected disease name and either no profile is set or it's not the right one
     if (selectedDiseaseName) {
       const selectedProfile = config.chatProfiles.find(
         (profile) => profile.name === selectedDiseaseName
       );
 
       if (selectedProfile) {
-        // Only set if no profile is selected or if the current profile doesn't match
         if (!chatProfile || chatProfile !== selectedProfile.name) {
           setChatProfile(selectedProfile.name);
-          // Clear sessionStorage after successfully setting the profile
           sessionStorage.removeItem('selectedDiseaseName');
           return;
         } else {
-          // Profile is already set correctly, just clear sessionStorage
           sessionStorage.removeItem('selectedDiseaseName');
           return;
         }
       }
     }
 
-    // If no profile is selected and no selectedDiseaseName in sessionStorage
     if (!chatProfile) {
-      // Try default profile first
       const defaultChatProfile = config.chatProfiles.find(
         (profile) => profile.default
       );
@@ -101,10 +93,8 @@ function App() {
       defaultTheme={data?.default_theme}
     >
       <Toaster />
-
       <ChatSettingsModal />
       <RouterProvider router={router} />
-
       <div
         className={cn(
           'bg-[hsl(var(--background))] flex items-center justify-center fixed size-full p-2 top-0',
@@ -115,6 +105,24 @@ function App() {
       </div>
     </ThemeProvider>
   );
+}
+
+function App() {
+  const pathname =
+    typeof window !== 'undefined' ? window.location.pathname : '';
+  const isAuthRoute = pathname.startsWith('/auth');
+
+  if (isAuthRoute) {
+    // Render a minimal shell without initializing Chainlit hooks to avoid /user polling
+    return (
+      <ThemeProvider storageKey="vite-ui-theme">
+        <Toaster />
+        <RouterProvider router={router} />
+      </ThemeProvider>
+    );
+  }
+
+  return <MainApp />;
 }
 
 export default App;
