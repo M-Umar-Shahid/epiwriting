@@ -6,9 +6,14 @@ Handles all text-based responses with RAG integration
 import chainlit as cl
 import asyncio
 from services.openai import get_openai_service
-from utils.prompts import get_system_instructions, format_rag_context_message
 from services.db_service import get_db_pool
-from utils.rag_utils import perform_rag_query, format_context_for_openai
+from utils.prompts import get_system_instructions, format_prompt_template, format_rag_context_message
+from utils.rag_utils import (
+    perform_rag_query,
+    format_context_for_openai,
+    get_relevant_namespaces_for_current_profile,
+    namespaces_to_dataset_labels,
+)
 from utils.message_utils import (
     build_system_message,
     build_user_message,
@@ -52,32 +57,62 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
         await loading_msg.update()
         await asyncio.sleep(1.5)  # Give user time to see the generating message
         
-        # Determine system prompt based on selected chat profile (disease)
-        selected_profile = cl.user_session.get("chat_profile")
-        system_prompt = None
-        if selected_profile:
+        # Get disease name explicitly from database using the chat profile name
+        # The chat profile name IS the disease name (set in profile_handler.py)
+        profile_name = cl.user_session.get("chat_profile") or ""
+        disease_name = profile_name  # Default to profile name
+        
+        # Fetch the explicit disease name from database to ensure accuracy
+        if profile_name:
             try:
                 pool = await get_db_pool()
-                query_prompt = """
+                query = """
+                    SELECT d.name FROM "Disease" d
+                    WHERE lower(d.name) = lower($1)
+                    LIMIT 1
+                """
+                async with pool.acquire() as conn:
+                    row = await conn.fetchrow(query, profile_name)
+                    if row and row.get("name"):
+                        disease_name = row.get("name")
+            except Exception as e:
+                print(f"Warning: failed to fetch disease name for profile '{profile_name}': {e}")
+                # Fallback to profile name if DB query fails
+        
+        # Get available datasets (EW namespaces) for this disease to include in prompt
+        available_datasets = []
+        try:
+            namespaces = get_relevant_namespaces_for_current_profile()
+            available_datasets = namespaces_to_dataset_labels(namespaces, disease_name)
+        except Exception as e:
+            print(f"Warning: failed to get available datasets for '{disease_name}': {e}")
+        
+        # Try to get prompt from database first, then fallback to function
+        default_prompt = None
+        if disease_name:
+            try:
+                pool = await get_db_pool()
+                query = """
                     SELECT d."systemPrompt" FROM "Disease" d
                     WHERE lower(d.name) = lower($1)
                     LIMIT 1
                 """
                 async with pool.acquire() as conn:
-                    row = await conn.fetchrow(query_prompt, selected_profile)
+                    row = await conn.fetchrow(query, disease_name)
                     if row and row.get("systemPrompt"):
-                        system_prompt = row.get("systemPrompt")
+                        template = row.get("systemPrompt")
+                        # Format the template with disease name and datasets
+                        default_prompt = format_prompt_template(template, disease_name, available_datasets)
+                        print(f"Using prompt from database for '{disease_name}'")
             except Exception as e:
-                print(f"Warning: failed to fetch system prompt for profile '{selected_profile}': {e}")
+                print(f"Warning: failed to fetch system prompt from database for '{disease_name}': {e}")
         
-        if system_prompt:
-            print(f"Using system prompt for profile '{selected_profile}': {system_prompt[:200]}{'...' if len(system_prompt) > 200 else ''}")
-            system_message = build_system_message(system_prompt)
-        else:
-            # Fallback to default instructions
-            default_prompt = get_system_instructions()
-            print("Using default system instructions (no custom prompt found)")
-            system_message = build_system_message(default_prompt)
+        # Fallback to function if database prompt not found
+        if not default_prompt:
+            default_prompt = get_system_instructions(disease_name, available_datasets)
+            print(f"Using default system instructions (no database prompt found) for '{disease_name}'")
+        
+        system_message = build_system_message(default_prompt)
         
         context_message = None
         context_ack = None
@@ -87,14 +122,14 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
                 "I understand. I will use this knowledge base context to answer the user's questions accurately."
             )
         
-        # Smart token management - keeps all RAG context + recent history within budget
         messages = manage_token_budget(
             system_message=system_message,
             rag_context_message=context_message,
             rag_ack_message=context_ack,
             chat_history=chat_history,
-            max_total_input_tokens=150000  # Conservative limit for GPT-5 (leaves 34k buffer + 16k output)
+            max_total_input_tokens=150000 
         )
+
         
         msg = cl.Message(content="")
         

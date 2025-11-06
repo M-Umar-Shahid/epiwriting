@@ -10,7 +10,7 @@ from utils.rag_utils import perform_rag_query, format_context_for_openai
 from utils.visuals import csv_to_cl_dataframe, is_tabular_data
 from utils.chart_utils import create_chart, validate_chart_config
 from utils.image_utils import generate_hd_image
-from utils.message_utils import format_chat_history
+from utils.message_utils import format_chat_history, format_chat_history_with_visualizations
 from handlers.text_handler import generate_text_analysis
 
 
@@ -42,14 +42,30 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
             await loading_msg.update()
             await asyncio.sleep(1.5)  # Give user time to see the preparing message
         
+        # Format chat history with visualization context for better follow-up questions
+        history_text = format_chat_history_with_visualizations(chat_history, exclude_last=True)
+        
+        # Determine dynamic top_k for visualization requests
+        top_k = 1000  # Default
+        if needs_rag:
+            try:
+                # Get optimal top_k for this visualization request
+                top_k = await openai_service.determine_top_k(
+                    query_text=query,
+                    chat_history=history_text,
+                    is_visualization=True
+                )
+                print(f"Using dynamic top_k: {top_k} for visualization")
+            except Exception as e:
+                print(f"Warning: failed to determine dynamic top_k, using default 5000: {e}")
+                top_k = 5000  # Higher default for visualizations
+        
         data_context = ""
         if needs_rag:
             loading_msg.content = "📚 Fetching data from knowledge base..."
             await loading_msg.update()
             await asyncio.sleep(0.3)  # Smooth transition
-            data_context = await _fetch_rag_data(query, filters)
-        
-        history_text = format_chat_history(chat_history, exclude_last=True)
+            data_context = await _fetch_rag_data(query, filters, top_k=top_k)
         
         loading_msg.content = "📈 Generating interactive chart..."
         await loading_msg.update()
@@ -77,9 +93,14 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
         await cl.Message(content=f"Error generating visualization: {str(e)}").send()
 
 
-async def _fetch_rag_data(query: str, filters: dict) -> str:
+async def _fetch_rag_data(query: str, filters: dict, top_k: int = 1000) -> str:
     """
-    Fetch data from RAG/knowledge base
+    Fetch data from RAG/knowledge base with dynamic top_k
+    
+    Args:
+        query: User's query text
+        filters: Filters to apply (if any)
+        top_k: Number of records to fetch (default: 1000)
     
     Returns:
         Formatted data context string
@@ -87,11 +108,13 @@ async def _fetch_rag_data(query: str, filters: dict) -> str:
     rag_results = await asyncio.to_thread(
         perform_rag_query,
         query,
+        top_k=top_k,
         filter_dict=filters
     )
     
     if rag_results:
         data_context = format_context_for_openai(rag_results)
+        print(f"Fetched {len(rag_results)} records for visualization")
         return data_context
     
     return ""
@@ -104,6 +127,7 @@ async def _try_plotly_chart(query: str, data_context: str, history_text: str, op
     Returns:
         True if successful, False otherwise
     """
+    # Include formatted history with visualization context
     chart_config = await openai_service.generate_chart_config(
         data_context=data_context,
         user_query=query,
@@ -129,8 +153,10 @@ async def _try_plotly_chart(query: str, data_context: str, history_text: str, op
             # Remove loading message just before showing chart
             await loading_msg.remove()
             
+            # Include chart type and title in the message for history context
+            chart_title = chart_config.get("title", f"{ct.title()} Chart")
             await cl.Message(
-                content=f"**Interactive {ct.title()} Chart:**",
+                content=f"**Interactive {ct.title()} Chart: {chart_title}**",
                 elements=[cl.Plotly(name="chart", figure=fig)]
             ).send()
             return True
