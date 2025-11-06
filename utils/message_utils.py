@@ -33,6 +33,153 @@ def format_chat_history(chat_history: List[Dict[str, Any]], exclude_last: bool =
     return "\n".join(history_messages) if history_messages else ""
 
 
+def format_chat_history_with_visualizations(chat_history: List[Dict[str, Any]], exclude_last: bool = True) -> str:
+    """
+    Format chat history with special handling for visualizations (charts, figures, images).
+    Includes information about previous visualizations so users can ask questions about them.
+    
+    This function detects visualizations through multiple methods:
+    1. Checks message elements (if available in Chainlit format)
+    2. Checks message content for visualization indicators
+    3. Handles both object and dictionary element formats
+    
+    Args:
+        chat_history: List of chat messages with 'role' and 'content'
+        exclude_last: Whether to exclude the last message (current query)
+        
+    Returns:
+        Formatted history text with visualization context or empty string if no history
+    """
+    if not chat_history or len(chat_history) == 0:
+        return ""
+    
+    # Determine which messages to include
+    messages_to_format = chat_history[:-1] if exclude_last else chat_history
+    
+    history_messages = []
+    visualization_count = 0
+    
+    for msg in messages_to_format:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        elements = msg.get("elements", [])
+        
+        if role != "system" and content:
+            # Check if this message contains a visualization
+            has_visualization = False
+            viz_type = None
+            viz_title = None
+            
+            # METHOD 1: Check elements array (Chainlit stores elements here)
+            if elements:
+                for elem in elements:
+                    # Handle both object and dictionary formats
+                    elem_name = None
+                    elem_type = None
+                    
+                    # Check if element is an object with attributes
+                    if hasattr(elem, 'name'):
+                        elem_name = elem.name
+                    elif isinstance(elem, dict):
+                        elem_name = elem.get("name")
+                        elem_type = elem.get("type")
+                    
+                    # Check for Plotly charts
+                    if elem_name == "chart" or elem_type == "plotly":
+                        has_visualization = True
+                        viz_type = "Interactive Plotly Chart"
+                        # Try to extract title from figure if available
+                        if hasattr(elem, 'figure'):
+                            figure = elem.figure
+                        elif isinstance(elem, dict) and 'figure' in elem:
+                            figure = elem.get('figure')
+                        else:
+                            figure = None
+                            
+                        if figure:
+                            # Try to get title from figure layout
+                            if hasattr(figure, 'layout') and hasattr(figure.layout, 'title'):
+                                title_obj = figure.layout.title
+                                if hasattr(title_obj, 'text'):
+                                    viz_title = title_obj.text
+                                elif isinstance(title_obj, dict):
+                                    viz_title = title_obj.get('text')
+                        break
+                    
+                    # Check for images (multiple ways to detect)
+                    elif (elem_name in ["visualization", "image"] or 
+                          elem_type in ["image", "img"]):
+                        has_visualization = True
+                        viz_type = "Image Visualization"
+                        # Try to extract description from content or name
+                        if isinstance(elem, dict):
+                            viz_title = elem.get("description") or elem.get("name")
+                        break
+                    
+                    # Check for dataframes
+                    elif elem_name == "dataframe" or elem_type == "dataframe":
+                        has_visualization = True
+                        viz_type = "Data Table"
+                        break
+            
+            # METHOD 2: Check content for visualization indicators (fallback)
+            # This helps when elements aren't available in history format
+            if not has_visualization and content:
+                content_lower = content.lower()
+                # Check for chart indicators
+                if any(phrase in content_lower for phrase in [
+                    "interactive", "chart", "plotly", "bar chart", "pie chart", 
+                    "line chart", "visualization chart"
+                ]):
+                    has_visualization = True
+                    viz_type = "Interactive Plotly Chart"
+                    # Try to extract title from content
+                    if "chart:" in content:
+                        parts = content.split("chart:", 1)
+                        if len(parts) > 1:
+                            viz_title = parts[1].strip().replace("**", "").strip()
+                
+                # Check for image indicators
+                elif any(phrase in content_lower for phrase in [
+                    "image visualization", "generated image", "hd image",
+                    "visualization image"
+                ]):
+                    has_visualization = True
+                    viz_type = "Image Visualization"
+                
+                # Check for dataframe indicators
+                elif any(phrase in content_lower for phrase in [
+                    "tabular data", "data table", "dataframe"
+                ]):
+                    has_visualization = True
+                    viz_type = "Data Table"
+            
+            # Format the message with visualization context
+            if has_visualization:
+                visualization_count += 1
+                viz_label = f"Visualization #{visualization_count}"
+                if viz_title:
+                    viz_label = f"{viz_label}: {viz_title}"
+                
+                # Format with visualization context
+                history_messages.append(f"{role.capitalize()}: {content}")
+                history_messages.append(f"  → Generated {viz_type} ({viz_label})")
+            else:
+                # Regular message
+                history_messages.append(f"{role.capitalize()}: {content}")
+    
+    if history_messages:
+        formatted = "\n".join(history_messages)
+        if visualization_count > 0:
+            formatted = f"""Previous conversation and visualizations:
+{formatted}
+
+Note: {visualization_count} visualization(s) were generated in this conversation. Users can reference these when asking follow-up questions."""
+        return formatted
+    
+    return ""
+
+
 def build_message_preview(message: Dict[str, Any], max_length: int = 80) -> str:
     """
     Create a preview of a message for logging

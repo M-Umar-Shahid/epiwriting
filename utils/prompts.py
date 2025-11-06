@@ -324,6 +324,70 @@ When datasets are mentioned in the context, refer to them with the "EW" prefix (
     return formatted
 
 
+def get_dynamic_top_k_prompt(query: str, chat_history: str = "") -> str:
+    """
+    Generate prompt for GPT to determine the optimal top_k value for RAG queries.
+    For visualizations, we often need many more records since each record contains
+    small text snippets.
+    
+    Args:
+        query: User's query text
+        chat_history: Previous conversation history (formatted as string)
+        
+    Returns:
+        Prompt string for determining top_k
+    """
+    history_section = ""
+    if chat_history:
+        history_section = f"""
+CONVERSATION HISTORY:
+{chat_history}
+
+---
+"""
+    
+    return f"""Analyze the user query and determine the optimal number of records (top_k) to fetch from the knowledge base.
+
+{history_section}
+USER QUERY: {query}
+
+CONTEXT:
+- Each record contains a small text snippet (typically 100-300 characters)
+- For visualizations, charts, and images, we need comprehensive data coverage
+- For simple queries, fewer records may suffice
+- For complex analyses, aggregations, or large-scale visualizations, many more records are needed
+
+GUIDELINES:
+- Simple text questions: 100-500 records
+- Basic charts/graphs: 1000-3000 records
+- Complex visualizations with multiple dimensions: 3000-5000 records
+- Large-scale analyses, comprehensive datasets, or "all data" requests: 5000-10000+ records
+- When user asks for "all", "comprehensive", "complete", "full dataset": use 8000-10000
+- When user asks for specific aggregations across many categories: use 5000-8000
+- When user asks for time series or trends: use 3000-5000
+
+Return ONLY a JSON object with this structure:
+{{
+  "top_k": <integer between 100 and 10000>,
+  "reasoning": "<brief explanation of why this value>"
+}}
+
+Examples:
+Query: "show me a simple chart of hospitalizations by year"
+Response: {{"top_k": 2000, "reasoning": "Basic chart needs moderate data coverage"}}
+
+Query: "create a comprehensive visualization of all patient data across all regions and years"
+Response: {{"top_k": 10000, "reasoning": "Comprehensive request requires maximum data coverage"}}
+
+Query: "what is the average age?"
+Response: {{"top_k": 500, "reasoning": "Simple aggregation query needs limited records"}}
+
+Query: "show me trends over time for all states"
+Response: {{"top_k": 5000, "reasoning": "Time series across multiple states needs extensive data"}}
+
+Return ONLY a valid JSON object. Do not include any explanation or text outside the JSON."""
+
+
 def format_rag_context_message(context: str) -> str:
     """
     Format RAG context as a clear system context message (not model instructions)

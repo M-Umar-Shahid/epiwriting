@@ -98,7 +98,7 @@ def perform_rag_query(query_text: str, top_k: int = 1000, filter_dict: Optional[
         
         print(f"Selected profile: '{disease_name}'")
         all_namespaces = get_pinecone_service().get_all_namespaces()
-        print(f"All namespaces: {all_namespaces}")
+        # print(f"All namespaces: {all_namespaces}")
         print(f"Filtered namespaces (to be searched): {namespaces}")
         
         if not namespaces:
