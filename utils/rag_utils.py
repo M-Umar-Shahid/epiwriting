@@ -24,6 +24,54 @@ def clean_filter_dict(filter_dict: Optional[Dict[str, Any]]) -> Optional[Dict[st
     return cleaned if cleaned else None
 
 
+def get_relevant_namespaces_for_current_profile() -> List[str]:
+    """
+    Return the list of Pinecone namespaces relevant to the currently selected
+    chat profile (disease). Namespaces are filtered by a normalized disease
+    prefix derived from the profile name.
+    """
+    pinecone_service = get_pinecone_service()
+    selected_profile = cl.user_session.get("chat_profile")
+    disease_name = (selected_profile or "").strip()
+    normalized_prefix = disease_name.lower().replace(" ", "_") if disease_name else ""
+
+    all_namespaces = pinecone_service.get_all_namespaces()
+    if normalized_prefix:
+        namespaces = [ns for ns in all_namespaces if ns.startswith(normalized_prefix)]
+    else:
+        namespaces = all_namespaces
+
+    return namespaces
+
+
+def namespaces_to_dataset_labels(namespaces: List[str], disease_name: str) -> List[str]:
+    """
+    Convert internal namespace strings to user-facing dataset labels.
+    - Hides the term "namespace" from users
+    - Removes the disease prefix when present
+    - Adds the EW prefix: "EW <Dataset Name> - (Disease Name)"
+    """
+    labels: List[str] = []
+    normalized_prefix = disease_name.lower().replace(" ", "_") if disease_name else ""
+    prefix_with_sep = f"{normalized_prefix}_" if normalized_prefix else ""
+    
+    # Format disease name for display
+    disease_display = disease_name.strip() if disease_name else ""
+
+    for ns in namespaces:
+        name_part = ns
+        if prefix_with_sep and ns.startswith(prefix_with_sep):
+            name_part = ns[len(prefix_with_sep):]
+        # Humanize: underscores -> spaces, title case
+        human = name_part.replace("_", " ").strip().title()
+        # Format: "EW Dataset Name - (Disease Name)"
+        if disease_display:
+            labels.append(f"EW {human} - ({disease_display})")
+        else:
+            labels.append(f"EW {human}")
+    return labels
+
+
 def perform_rag_query(query_text: str, top_k: int = 1000, filter_dict: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """
     Perform RAG query using Pinecone vector store across all available namespaces
@@ -46,17 +94,11 @@ def perform_rag_query(query_text: str, top_k: int = 1000, filter_dict: Optional[
         # Figure out relevant namespaces for the selected disease profile
         selected_profile = cl.user_session.get("chat_profile")
         disease_name = (selected_profile or "").strip()
-        normalized_prefix = disease_name.lower().replace(" ", "_") if disease_name else ""
+        namespaces = get_relevant_namespaces_for_current_profile()
         
-        # Get all namespaces and filter to relevant ones
-        all_namespaces = pinecone_service.get_all_namespaces()
-        if normalized_prefix:
-            namespaces = [ns for ns in all_namespaces if ns.startswith(normalized_prefix)]
-        else:
-            namespaces = all_namespaces
-        
-        print(f"Selected profile: '{disease_name}', normalized prefix: '{normalized_prefix}'")
-        print(f"All namespaces: {all_namespaces}")
+        print(f"Selected profile: '{disease_name}'")
+        all_namespaces = get_pinecone_service().get_all_namespaces()
+        # print(f"All namespaces: {all_namespaces}")
         print(f"Filtered namespaces (to be searched): {namespaces}")
         
         if not namespaces:

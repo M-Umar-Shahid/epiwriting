@@ -595,8 +595,8 @@ def main():
             print(f"Loading JSON file: {args.file}")
             data = load_json_data(args.file)
         elif file_ext == '.csv':
-            # For CSV files, use "Dengue" as default disease name
-            disease_name = args.disease if args.disease else "Dengue"
+            # For CSV files, use provided disease name or default to "Dengue"
+            disease_name = args.disease if args.disease else "Heart Failure"
             print(f"Loading CSV file: {args.file}")
             data = load_csv_data(args.file, disease_name)
         elif file_ext in ['.xlsx', '.xls']:
