@@ -14,10 +14,11 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
 import { Translator } from 'components/i18n';
+import { useNavigate } from 'react-router-dom';
 
 export default function UserNav() {
   const { user, logout } = useAuth();
-
+  const navigate = useNavigate();
   if (!user) return null;
   const displayName = user?.display_name || user?.identifier;
 
@@ -39,8 +40,14 @@ export default function UserNav() {
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-26" align="end" forceMount>
         <DropdownMenuLabel className="font-normal">
-          <div className="flex flex-col space-y-1">
+          <div
+            className="flex flex-col space-y-1 cursor-pointer rounded-md p-3 -m-3 hover:bg-accent transition-colors"
+            onClick={() => navigate('/profile')}
+          >
             <p className="text-sm font-medium leading-none">{displayName}</p>
+            <p className="text-xs leading-none text-muted-foreground">
+              {user?.identifier}
+            </p>
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />

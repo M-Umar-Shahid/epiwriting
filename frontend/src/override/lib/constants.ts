@@ -8,3 +8,4 @@ export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/v1/stripe/cancel-subs
 export const ADMIN_DISEASES_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;
 export const ADMIN_DISEASE_BY_ID_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id`;
 export const ADMIN_UPDATE_SYSTEM_PROMPT_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id/system-prompt`;
+export const CHANGE_PASSWORD_ENDPOINT = `${BASE_URL}/api/v1/auth/change-password`;
