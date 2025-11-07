@@ -61,7 +61,6 @@ export default function CancelSubscriptionDialog({
 
         <DialogFooter className="flex justify-center gap-3 pt-4">
           <Button
-            variant="outline"
             disabled={loading}
             onClick={() => onOpenChange(false)}
             className="w-24"

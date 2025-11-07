@@ -9,3 +9,4 @@ export const ADMIN_DISEASES_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;
 export const ADMIN_DISEASE_BY_ID_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id`;
 export const ADMIN_UPDATE_SYSTEM_PROMPT_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id/system-prompt`;
 export const CHANGE_PASSWORD_ENDPOINT = `${BASE_URL}/api/v1/auth/change-password`;
+export const GET_USER_PROFILE = `${BASE_URL}/api/v1/auth/get-profile`;

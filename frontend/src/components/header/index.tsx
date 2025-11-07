@@ -14,9 +14,7 @@ import ChatProfiles from './ChatProfiles';
 import NewChatButton from './NewChat';
 import ShareButton from './Share';
 import SidebarTrigger from './SidebarTrigger';
-// TEMPORARILY DISABLED: Theme toggle import
-// import { ThemeToggle } from './ThemeToggle';
-import UserNav from './UserNav';
+import UserNav from '@/override/components/ui/userNav';
 
 interface HeaderLink {
   name: string;

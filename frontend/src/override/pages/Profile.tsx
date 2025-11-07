@@ -9,12 +9,21 @@ import Loader from '@/override/components/ui/Loader';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TextField } from '@/override/components/ui/textfield';
-import { CHANGE_PASSWORD_ENDPOINT } from '@/override/lib/constants';
+import {
+  CHANGE_PASSWORD_ENDPOINT,
+  GET_USER_PROFILE
+} from '@/override/lib/constants';
 
 interface PasswordForm {
-  currentPassword: string;
+  // currentPassword: string;
   newPassword: string;
   confirmPassword: string;
+}
+
+interface UserProfile {
+  name: string;
+  email: string;
+  role?: string;
 }
 
 const ProfilePage = () => {
@@ -22,6 +31,11 @@ const ProfilePage = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [profileLoading, setProfileLoading] = useState(true);
+  const [profile, setProfile] = useState<UserProfile>({
+    name: '',
+    email: '',
+    role: ''
+  });
 
   const {
     register,
@@ -31,10 +45,24 @@ const ProfilePage = () => {
     formState: { errors }
   } = useForm<PasswordForm>();
 
+  // Fetch user profile details
   useEffect(() => {
-    const delay = setTimeout(() => setProfileLoading(false), 500);
-    return () => clearTimeout(delay);
-  }, []);
+    const fetchProfile = async () => {
+      try {
+        if (!user?.identifier) return;
+        const response = await api.get<UserProfile>(
+          `${GET_USER_PROFILE}?identifier=${encodeURIComponent(user.identifier)}`
+        );
+        setProfile(response);
+      } catch (error) {
+        toast.error('Failed to load profile information');
+      } finally {
+        setProfileLoading(false);
+      }
+    };
+
+    if (user?.identifier) fetchProfile();
+  }, [user?.identifier]);
 
   const handleLogout = () => logout(true);
   const handleBack = () => navigate('/');
@@ -47,18 +75,17 @@ const ProfilePage = () => {
 
     try {
       setLoading(true);
-      console.log(user?.identifier, data.currentPassword, data.newPassword);
-
       await api.put(CHANGE_PASSWORD_ENDPOINT, {
         email: user?.identifier,
-        currentPassword: data.currentPassword,
+        // currentPassword: data.currentPassword,
         newPassword: data.newPassword
       });
       toast.success('Password updated successfully!');
       reset();
     } catch (err: any) {
-      console.error(err);
-      toast.error(err.response?.data?.message || "Something went Wong");
+      const errorMessage =
+        err.response?.data?.detail || err.message || 'Something went wrong';
+      toast.error(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -73,24 +100,26 @@ const ProfilePage = () => {
       {/* Header */}
       <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleBack}
-              className="hover:bg-muted hover:text-primary"
-            >
-              <ArrowLeft className="w-4 h-4 mr-1" />
-              Back
-            </Button>
-            <h1 className="text-2xl font-bold text-primary">Profile</h1>
-          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleBack}
+            className="hover:bg-primary hover:text-primary-foreground flex items-center gap-2"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back
+          </Button>
+
+          {/* Centered title */}
+          <h1 className="text-2xl font-bold text-primary absolute left-1/2 transform -translate-x-1/2">
+            Profile
+          </h1>
 
           <Button
-            variant="destructive"
+            variant="ghost"
             onClick={handleLogout}
             size="sm"
-            className="bg-red-500 text-white hover:bg-red-600"
+            className="hover:bg-primary hover:text-primary-foreground"
           >
             <LogOut className="w-4 h-4 mr-2" />
             Logout
@@ -108,11 +137,12 @@ const ProfilePage = () => {
             </div>
             <div>
               <h2 className="text-xl font-semibold text-foreground">
-                {user?.identifier}
+                {profile?.name}
               </h2>
-              {user?.metadata?.role && (
+              <p className="text-sm text-muted-foreground">{profile?.email}</p>
+              {profile?.role && (
                 <p className="text-xs text-primary mt-1 capitalize">
-                  {user.metadata.role}
+                  {profile.role}
                 </p>
               )}
             </div>
@@ -127,16 +157,6 @@ const ProfilePage = () => {
           </div>
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            <TextField
-              id="currentPassword"
-              label="Current Password"
-              type="password"
-              placeholder="Enter current password"
-              register={register('currentPassword', { required: 'Required' })}
-              error={errors.currentPassword}
-              showPasswordToggle
-            />
-
             <TextField
               id="newPassword"
               label="New Password"
@@ -155,7 +175,8 @@ const ProfilePage = () => {
                     /[a-z]/.test(text) ||
                     'Password must contain at least one lowercase letter',
                   hasDigit: (text) =>
-                    /\d/.test(text) || 'Password must contain at least one digit',
+                    /\d/.test(text) ||
+                    'Password must contain at least one digit',
                   hasSpecialChar: (text) =>
                     /[!@#$%^&*()_+]/.test(text) ||
                     'Password must contain at least one special character (!@#$%^&*()_+)'
