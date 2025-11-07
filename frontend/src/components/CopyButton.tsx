@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import { useTranslation } from '@/components/i18n/Translator';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import {
   Tooltip,
   TooltipContent,
@@ -85,7 +86,10 @@ const CopyButton = ({ content, className, contentRef }: Props) => {
             onClick={copyToClipboard}
             variant="ghost"
             size="icon"
-            className={`text-muted-foreground ${className}`}
+            className={cn(
+              'text-muted-foreground hover:bg-primary hover:text-primary-foreground',
+              className
+            )}
           >
             {copied ? (
               <Check className="h-4 w-4" />
