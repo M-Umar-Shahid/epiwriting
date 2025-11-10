@@ -47,7 +47,7 @@ export const NewChatDialog = ({
           <Button
             variant="outline"
             onClick={handleClose}
-            className="hover:bg-white hover:text-primary-foreground"
+            className="hover:bg-primary hover:text-primary-foreground"
           >
             <Translator path="common.actions.cancel" />
           </Button>
