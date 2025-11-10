@@ -5,11 +5,16 @@ import api from "@/override/api/apiClient";
 import { ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Loader2, ArrowLeft } from "lucide-react";
+import { toast } from "@/override/components/ui/toaster";
+import { useAuth } from "@chainlit/react-client";
 
 export default function DiseasesList() {
   const [diseases, setDiseases] = useState<IAdminDisease[]>([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const ADMIN_EMAIL = "admin@gmail.com"; 
 
   useEffect(() => {
     const fetchDiseases = async () => {
@@ -24,6 +29,23 @@ export default function DiseasesList() {
     };
     fetchDiseases();
   }, []);
+
+  const handleToggleVisibility = async (id: string, current: boolean) => {
+  try {
+    await api.patch(`${ADMIN_DISEASES_ENDPOINT}/${id}`, {
+      isVisible: !current,
+    });
+
+    toast.success(`Visibility updated to ${!current ? "Visible" : "Hidden"}`);
+
+    setDiseases((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, isVisible: !current } : d))
+    );
+  } catch (err) {
+    toast.error("Failed to update visibility");
+    console.error(err);
+  }
+};
 
   return (
     <div className="min-h-screen bg-background text-foreground transition-colors duration-300 mx-auto px-4 py-4">
@@ -105,6 +127,18 @@ export default function DiseasesList() {
                       >
                         Edit Prompt
                       </Button>
+
+                      {user?.identifier === ADMIN_EMAIL && (
+                        <Button
+                          variant="outline"
+                          onClick={() =>
+                            handleToggleVisibility(disease.id, disease.isVisible)
+                          }
+                        >
+                          {disease.isVisible ? "Hide" : "Show"}
+                        </Button>
+                      )}
+
                     </td>
                   </tr>
                 ))}

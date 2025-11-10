@@ -64,7 +64,7 @@ export default function CancelSubscriptionDialog({
             variant="outline"
             disabled={loading}
             onClick={() => onOpenChange(false)}
-            className="w-24"
+            className="w-24 hover:bg-primary hover:text-primary-foreground"
           >
             No
           </Button>

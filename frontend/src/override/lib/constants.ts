@@ -6,5 +6,5 @@ export const STRIPE_CHECKOUT_ENDPOINT = `${BASE_URL}/api/v1/stripe/checkout`;
 export const STRIPE_USER_SUBSCRIPTIONS = `${BASE_URL}/api/v1/stripe/user-subscriptions`;
 export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/v1/stripe/cancel-subscription`;
 export const ADMIN_DISEASES_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;
-export const ADMIN_DISEASE_BY_ID_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id`;
-export const ADMIN_UPDATE_SYSTEM_PROMPT_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id/system-prompt`;
+export const GET_USER_PROFILE = `${BASE_URL}/api/v1/user`;
+export const UPDATE_USER_PROFILE = `${BASE_URL}/api/v1/user/update-profile`;

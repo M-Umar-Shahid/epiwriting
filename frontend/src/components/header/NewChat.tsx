@@ -44,10 +44,19 @@ export const NewChatDialog = ({
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button variant="outline" onClick={handleClose}>
+          <Button
+            variant="outline"
+            onClick={handleClose}
+            className="hover:bg-white hover:text-primary-foreground"
+          >
             <Translator path="common.actions.cancel" />
           </Button>
-          <Button variant="default" onClick={handleConfirm} id="confirm">
+          <Button
+            variant="default"
+            onClick={handleConfirm}
+            id="confirm"
+            className="hover:bg-primary hover:text-primary-foreground"
+          >
             <Translator path="common.actions.confirm" />
           </Button>
         </DialogFooter>
