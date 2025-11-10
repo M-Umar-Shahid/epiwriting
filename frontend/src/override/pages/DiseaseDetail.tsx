@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Loader2, ArrowLeft } from 'lucide-react';
 import { IAdminDisease } from '@/override/types/disease';
 import { toast } from '@/override/components/ui/toaster';
-import { ADMIN_DISEASES_ENDPOINT } from '@/override/lib/constants';
+import { ADMIN_DISEASE_BY_ID_ENDPOINT, ADMIN_DISEASES_ENDPOINT } from '@/override/lib/constants';
 
 export default function DiseaseDetail() {
   const { id } = useParams<{ id: string }>();
@@ -19,7 +19,7 @@ export default function DiseaseDetail() {
   useEffect(() => {
     const fetchDisease = async () => {
       try {
-        const data = await api.get<IAdminDisease>(`${ADMIN_DISEASES_ENDPOINT}/${id}`);
+        const data = await api.get<IAdminDisease>(ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!));
 
         setDisease(data);
         setPrompt(data.systemPrompt || '');
@@ -36,7 +36,7 @@ export default function DiseaseDetail() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await api.patch(`${ADMIN_DISEASES_ENDPOINT}/${id}`, {
+      await api.patch(ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!), {
         systemPrompt: prompt
       });
 

@@ -9,7 +9,7 @@ import Loader from '@/override/components/ui/Loader';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TextField } from '@/override/components/ui/textfield';
-import { UPDATE_USER_PROFILE, GET_USER_PROFILE } from '@/override/lib/constants';
+import { USER_PROFILE } from '@/override/lib/constants';
 
 interface ProfileForm {
   newName: string;
@@ -42,13 +42,12 @@ const ProfilePage = () => {
     formState: { errors }
   } = useForm<ProfileForm>();
 
-  // ✅ Fetch user profile details
   useEffect(() => {
     const fetchProfile = async () => {
       try {
         if (!user?.identifier) return;
         const response = await api.get<UserProfile>(
-          `${GET_USER_PROFILE}?identifier=${encodeURIComponent(user.identifier)}`
+          `${USER_PROFILE}?identifier=${encodeURIComponent(user.identifier)}`
         );
         setProfile(response);
       } catch (error) {
@@ -75,7 +74,7 @@ const ProfilePage = () => {
     try {
       setLoading(true);
 
-      await api.put(UPDATE_USER_PROFILE, {
+      await api.put(USER_PROFILE, {
         email: user?.identifier,
         newName: data.newName || undefined,
         newPassword: data.newPassword || undefined

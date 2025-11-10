@@ -2,7 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { IAdminDisease } from "@/override/types/disease";
 import api from "@/override/api/apiClient";
-import { ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
+import { ADMIN_DISEASE_BY_ID_ENDPOINT, ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Loader2, ArrowLeft } from "lucide-react";
 import { toast } from "@/override/components/ui/toaster";
@@ -32,7 +32,7 @@ export default function DiseasesList() {
 
   const handleToggleVisibility = async (id: string, current: boolean) => {
   try {
-    await api.patch(`${ADMIN_DISEASES_ENDPOINT}/${id}`, {
+    await api.patch(ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!), {
       isVisible: !current,
     });
 
