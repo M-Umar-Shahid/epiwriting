@@ -14,6 +14,7 @@ import Cancel from '@/override/pages/Cancel';
 import DiseasesList from '@/override/pages/ManageDisease';
 import DiseaseDetail from '@/override/pages/DiseaseDetail';
 import ProtectedRoute from '@/override/components/ui/protectedRoute';
+import Profile from '@/override/pages/Profile';
 
 export const router: ReturnType<typeof createBrowserRouter> =
   createBrowserRouter(
@@ -81,7 +82,11 @@ export const router: ReturnType<typeof createBrowserRouter> =
             <DiseaseDetail />
           </ProtectedRoute>
         )
-      }
+      },
+      {
+        path: '/profile',
+        element: <Profile />
+      },
     ],
     { basename: getRouterBasename() }
   );

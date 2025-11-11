@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '@/override/api/apiClient';
-import {
-  ADMIN_DISEASE_BY_ID_ENDPOINT,
-  ADMIN_UPDATE_SYSTEM_PROMPT_ENDPOINT
-} from '@/override/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Loader2, ArrowLeft } from 'lucide-react';
 import { IAdminDisease } from '@/override/types/disease';
 import { toast } from '@/override/components/ui/toaster';
+import { ADMIN_DISEASE_BY_ID_ENDPOINT, ADMIN_DISEASES_ENDPOINT } from '@/override/lib/constants';
 
 export default function DiseaseDetail() {
   const { id } = useParams<{ id: string }>();
@@ -22,9 +19,7 @@ export default function DiseaseDetail() {
   useEffect(() => {
     const fetchDisease = async () => {
       try {
-        const data = await api.get<IAdminDisease>(
-          ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!)
-        );
+        const data = await api.get<IAdminDisease>(ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!));
 
         setDisease(data);
         setPrompt(data.systemPrompt || '');
@@ -41,7 +36,7 @@ export default function DiseaseDetail() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await api.put(ADMIN_UPDATE_SYSTEM_PROMPT_ENDPOINT.replace(':id', id!), {
+      await api.patch(ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!), {
         systemPrompt: prompt
       });
 
