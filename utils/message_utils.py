@@ -262,6 +262,55 @@ def count_message_tokens_estimate(messages: List[Dict[str, Any]]) -> int:
     return total_chars // 4
 
 
+def count_text_tokens_estimate(text: str) -> int:
+    """
+    Estimate token count for a text string (rough approximation)
+    
+    Args:
+        text: Text string
+        
+    Returns:
+        Estimated token count
+    """
+    # Rough estimate: ~4 characters per token (conservative)
+    return len(text) // 4
+
+
+def truncate_text_by_tokens(text: str, max_tokens: int, truncate_at_end: bool = False) -> str:
+    """
+    Truncate text to fit within token budget
+    
+    Args:
+        text: Text to truncate
+        max_tokens: Maximum number of tokens allowed
+        truncate_at_end: If True, truncate from end. If False, truncate from beginning (keep most recent)
+        
+    Returns:
+        Truncated text
+    """
+    if not text:
+        return text
+    
+    # Calculate max characters (4 chars per token, conservative)
+    max_chars = max_tokens * 4
+    
+    if len(text) <= max_chars:
+        return text
+    
+    if truncate_at_end:
+        # Truncate from end
+        return text[:max_chars] + "\n\n[Context truncated due to length...]"
+    else:
+        # Truncate from beginning (keep most recent content)
+        # Try to truncate at a reasonable boundary (newline or space)
+        truncated = text[-max_chars:]
+        # Find first newline after truncation point for cleaner cut
+        first_newline = truncated.find('\n')
+        if first_newline > 0 and first_newline < 100:  # If newline is close to start
+            truncated = truncated[first_newline+1:]
+        return "[Context truncated due to length...]\n\n" + truncated
+
+
 def truncate_chat_history(
     chat_history: List[Dict[str, Any]], 
     max_messages: int = 30,
@@ -327,7 +376,7 @@ def manage_token_budget(
     
     Priority order:
     1. System message (always included)
-    2. RAG context (always included - it's why we did the query)
+    2. RAG context (truncated if needed to fit budget)
     3. Recent chat history (truncated if needed)
     
     Args:
@@ -344,9 +393,34 @@ def manage_token_budget(
     messages = [system_message]
     current_tokens = count_message_tokens_estimate([system_message])
     
-    # Add RAG context (priority 2 - essential)
+    # Reserve tokens for chat history (at least 10k, cap at 50k, but not more than 1/4 of budget)
+    history_token_reserve = min(max(10000, max_total_input_tokens // 4), 50000)
+    
+    # Calculate available budget for RAG context
+    available_for_rag = max_total_input_tokens - current_tokens - history_token_reserve
+    
+    # Add RAG context (priority 2 - essential, but truncate if needed)
+    rag_tokens = 0
     if rag_context_message and rag_ack_message:
-        rag_tokens = count_message_tokens_estimate([rag_context_message, rag_ack_message])
+        original_rag_tokens = count_message_tokens_estimate([rag_context_message, rag_ack_message])
+        
+        # If RAG context exceeds available budget, truncate it
+        if original_rag_tokens > available_for_rag:
+            # Truncate the RAG context content
+            rag_content = rag_context_message.get("content", "")
+            # Reserve some tokens for the ack message and formatting
+            ack_tokens = count_message_tokens_estimate([rag_ack_message])
+            available_for_rag_content = max(available_for_rag - ack_tokens - 1000, 10000)  # At least 10k for content
+            
+            # Truncate from beginning (keep most recent/relevant content)
+            truncated_content = truncate_text_by_tokens(rag_content, available_for_rag_content, truncate_at_end=False)
+            rag_context_message = {**rag_context_message, "content": truncated_content}
+            
+            rag_tokens = count_message_tokens_estimate([rag_context_message, rag_ack_message])
+            print(f"  ⚠️  RAG Context truncated: {original_rag_tokens} → {rag_tokens} tokens")
+        else:
+            rag_tokens = original_rag_tokens
+        
         current_tokens += rag_tokens
         messages.extend([rag_context_message, rag_ack_message])
     
