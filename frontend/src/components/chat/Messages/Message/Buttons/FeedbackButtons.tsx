@@ -109,8 +109,8 @@ export function FeedbackButtons({ message }: FeedbackButtonsProps) {
               onClick={() => handleFeedbackClick(1)}
               className={
                 feedback === 1
-                  ? 'text-green-600 positive-feedback-on'
-                  : 'text-muted-foreground positive-feedback-off'
+                  ? 'text-green-600 positive-feedback-on hover:bg-primary hover:text-primary-foreground'
+                  : 'text-muted-foreground positive-feedback-off hover:bg-primary hover:text-primary-foreground'
               }
             >
               <ThumbsUp className="h-4 w-4" />
@@ -130,8 +130,8 @@ export function FeedbackButtons({ message }: FeedbackButtonsProps) {
               onClick={() => handleFeedbackClick(0)}
               className={
                 feedback === 0
-                  ? 'text-red-600 negative-feedback-on'
-                  : 'text-muted-foreground negative-feedback-off'
+                  ? 'text-red-600 negative-feedback-on hover:bg-primary hover:text-primary-foreground'
+                  : 'text-muted-foreground negative-feedback-off hover:bg-primary hover:text-primary-foreground'
               }
             >
               <ThumbsDown />

@@ -84,7 +84,7 @@ const Success = () => {
           <Button
             onClick={() => navigate('/dashboard')}
             variant="outline"
-            className="flex-1"
+            className="flex-1 hover:bg-primary hover:text-primary-foreground"
           >
             Back to Dashboard
           </Button>

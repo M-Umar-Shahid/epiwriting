@@ -194,6 +194,66 @@ class OpenAIService:
             # Default values based on visualization flag
             return 5000 if is_visualization else 1000
     
+    async def determine_top_k(self, query_text: str, chat_history: Optional[str] = None, is_visualization: bool = False) -> int:
+        """
+        Determine optimal top_k value for RAG queries based on query complexity.
+        For visualizations, typically needs more records.
+        
+        Args:
+            query_text: User's query text
+            chat_history: Previous conversation history (formatted as string)
+            is_visualization: Whether this is for a visualization request
+            
+        Returns:
+            Optimal top_k value (between 100 and 10000)
+        """
+        if not self.client:
+            # Default values based on visualization flag
+            return 5000 if is_visualization else 1000
+        
+        try:
+            # Format chat history for the prompt
+            history_text = chat_history or ""
+            
+            # Get the dynamic top_k prompt
+            analysis_prompt = get_dynamic_top_k_prompt(query_text, history_text)
+            
+            # Simple message structure for analysis
+            messages = [
+                {"role": "system", "content": "You are a helpful assistant that analyzes queries and determines optimal data retrieval parameters. Return only valid JSON."},
+                {"role": "user", "content": analysis_prompt}
+            ]
+            
+            response = await self.client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=messages,
+                temperature=0.1,
+                response_format={"type": "json_object"}
+            )
+            
+            # Parse the response
+            raw_response = response.choices[0].message.content
+            result = json.loads(raw_response)
+            
+            # Extract top_k value
+            top_k = result.get("top_k", 1000)
+            
+            # Clamp between 100 and 10000
+            top_k = max(100, min(10000, int(top_k)))
+            
+            # For visualizations, ensure minimum of 2000
+            if is_visualization and top_k < 2000:
+                top_k = 2000
+            
+            print(f"Determined top_k: {top_k} (reasoning: {result.get('reasoning', 'N/A')})")
+            
+            return top_k
+                
+        except Exception as e:
+            print(f"Error in determine_top_k: {e}")
+            # Default values based on visualization flag
+            return 5000 if is_visualization else 1000
+    
     async def generate_chart_config(
         self,
         data_context: str,
