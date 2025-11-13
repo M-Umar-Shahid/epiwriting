@@ -6,7 +6,7 @@ Handles all OpenAI API interactions
 from openai import AsyncOpenAI, OpenAI
 from core.config import settings
 from utils.prompts import get_query_analysis_prompt, get_dynamic_top_k_prompt
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple, List
 import json
 import base64
 
@@ -29,22 +29,25 @@ class OpenAIService:
         """Check if OpenAI client is available"""
         return self.client is not None
     
-    async def analyze_query(self, query_text: str, chat_history: Optional[list] = None) -> Tuple[bool, Optional[Dict[str, Any]], bool]:
+    async def analyze_query(self, query_text: str, chat_history: Optional[list] = None, available_namespaces: Optional[List[str]] = None, disease_name: str = "") -> Tuple[bool, Optional[Dict[str, Any]], bool, Optional[List[str]]]:
         """
-        Analyze user query to make three decisions:
+        Analyze user query to make four decisions:
         1. Whether RAG is needed
         2. What filters to apply (if any)
         3. Whether visualization is needed
+        4. Which namespaces to target (for faster queries)
         
         Args:
             query_text: User's query text
             chat_history: Previous conversation history for context (optional)
+            available_namespaces: List of available namespace strings for the current disease (optional)
+            disease_name: Name of the current disease profile (optional)
             
         Returns:
-            Tuple of (needs_rag, filters, needs_visualization)
+            Tuple of (needs_rag, filters, needs_visualization, target_namespaces)
         """
         if not self.client:
-            return (True, None, False)  # Default to RAG without filters
+            return (True, None, False, None)  # Default to RAG without filters, all namespaces
         
         try:
             # Format chat history for the prompt
@@ -60,8 +63,8 @@ class OpenAIService:
                 if history_messages:
                     history_text = "\n".join(history_messages)
             
-            # Get the query analysis prompt with full history context
-            analysis_prompt = get_query_analysis_prompt(query_text, history_text)
+            # Get the query analysis prompt with full history context and namespace info
+            analysis_prompt = get_query_analysis_prompt(query_text, history_text, available_namespaces, disease_name)
             
             # Simple message structure for analysis
             messages = [
@@ -78,24 +81,58 @@ class OpenAIService:
             
             # Parse the response
             raw_response = response.choices[0].message.content
+            
+            # Log raw response for debugging
+            print("\n" + "-"*80)
+            print("📋 RAW QUERY ANALYSIS RESPONSE")
+            print("-"*80)
+            print(f"  Raw JSON Response: {raw_response}")
+            print("-"*80 + "\n")
+            
             result = json.loads(raw_response)
             
-            # Extract the three decisions
+            # Extract the four decisions
             needs_rag = result.get("needs_rag", True)
             filters = result.get("filters", None)
             needs_visualization = result.get("needs_visualization", False)
+            target_namespaces = result.get("target_namespaces", None)
+            
+            # Log parsed results before cleaning
+            print("\n" + "-"*80)
+            print("🔧 PARSED QUERY ANALYSIS")
+            print("-"*80)
+            print(f"  Needs RAG (raw): {needs_rag}")
+            print(f"  Filters (raw): {filters}")
+            print(f"  Needs Visualization (raw): {needs_visualization}")
+            print(f"  Target Namespaces (raw): {target_namespaces}")
+            print("-"*80 + "\n")
             
             # Clean filters (remove None values)
             if filters and isinstance(filters, dict):
                 filters = {k: v for k, v in filters.items() if v is not None}
                 if not filters:
                     filters = None
+                else:
+                    print(f"  ✅ Filters after cleaning: {filters}")
+            else:
+                print(f"  ⚠️  No filters extracted or filters is not a dict")
             
-            return (needs_rag, filters, needs_visualization)
+            # Validate target_namespaces
+            if target_namespaces is not None:
+                if not isinstance(target_namespaces, list):
+                    print(f"  ⚠️  target_namespaces is not a list, setting to None")
+                    target_namespaces = None
+                elif len(target_namespaces) == 0:
+                    print(f"  ⚠️  target_namespaces is empty list, setting to None (will query all)")
+                    target_namespaces = None
+                else:
+                    print(f"  ✅ Target namespaces: {target_namespaces}")
+            
+            return (needs_rag, filters, needs_visualization, target_namespaces)
                 
         except Exception as e:
             print(f"Error in analyze_query: {e}")
-            return (True, None, False)  # Default to RAG without filters
+            return (True, None, False, None)  # Default to RAG without filters, all namespaces
     
     async def determine_top_k(self, query_text: str, chat_history: Optional[str] = None, is_visualization: bool = False) -> int:
         """

@@ -8,6 +8,7 @@ import asyncio
 from services.openai import get_openai_service
 from handlers.text_handler import handle_text_response
 from handlers.visualization_handler import handle_visualization_request
+from utils.rag_utils import get_relevant_namespaces_for_current_profile
 
 
 async def handle_message(message: cl.Message):
@@ -39,16 +40,41 @@ async def handle_message(message: cl.Message):
         
         chat_history = cl.chat_context.to_openai()
 
-        needs_rag, filters, needs_visualization = await openai_service.analyze_query(
+        # Get available namespaces and disease name for query analysis
+        available_namespaces = None
+        disease_name = ""
+        try:
+            selected_profile = cl.user_session.get("chat_profile")
+            disease_name = (selected_profile or "").strip()
+            available_namespaces = get_relevant_namespaces_for_current_profile()
+            print(f"Available namespaces for query analysis: {available_namespaces}")
+        except Exception as e:
+            print(f"Warning: failed to get namespaces for query analysis: {e}")
+
+        needs_rag, filters, needs_visualization, target_namespaces = await openai_service.analyze_query(
             message.content, 
-            chat_history=chat_history
+            chat_history=chat_history,
+            available_namespaces=available_namespaces,
+            disease_name=disease_name
         )
+        
+        # Log filters extracted from query analysis with better formatting
+        print("\n" + "="*80)
+        print("🔍 QUERY ANALYSIS RESULTS")
+        print("="*80)
+        print(f"  Query: {message.content}")
+        print(f"  Needs RAG: {needs_rag}")
+        print(f"  Needs Visualization: {needs_visualization}")
+        print(f"  Filters Applied: {filters}")
+        print(f"  Target Namespaces: {target_namespaces}")
+        print("="*80 + "\n")
         
         if needs_visualization:
             await handle_visualization_request(
                 query=message.content,
                 needs_rag=needs_rag,
                 filters=filters,
+                target_namespaces=target_namespaces,
                 openai_service=openai_service,
                 chat_history=chat_history,
                 loading_msg=loading_msg
@@ -58,6 +84,7 @@ async def handle_message(message: cl.Message):
                 query=message.content,
                 needs_rag=needs_rag,
                 filters=filters,
+                target_namespaces=target_namespaces,
                 openai_service=openai_service,
                 chat_history=chat_history,
                 loading_msg=loading_msg

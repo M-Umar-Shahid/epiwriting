@@ -3,6 +3,7 @@ Visualization handler for Epiwriting application
 Handles all visualization requests: charts, dataframes, and images
 """
 
+from typing import Optional, List
 import chainlit as cl
 import asyncio
 from utils.prompts import get_image_generation_prompt
@@ -14,7 +15,7 @@ from utils.message_utils import format_chat_history, format_chat_history_with_vi
 from handlers.text_handler import generate_text_analysis
 
 
-async def handle_visualization_request(query: str, needs_rag: bool, filters: dict, openai_service, chat_history: list, loading_msg: cl.Message = None):
+async def handle_visualization_request(query: str, needs_rag: bool, filters: dict, target_namespaces: Optional[List[str]], openai_service, chat_history: list, loading_msg: cl.Message = None):
     """
     Handle requests that need visualization with priority order:
     1. Interactive Plotly charts (PRIMARY - best user experience)
@@ -27,6 +28,7 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
         query: User's original query
         needs_rag: Whether to include data from knowledge base
         filters: Filters to apply (if any)
+        target_namespaces: Optional list of specific namespaces to query
         openai_service: OpenAI service instance
         chat_history: Previous conversation history for context
         loading_msg: Optional existing loading message to reuse
@@ -65,7 +67,7 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
             loading_msg.content = "📚 Fetching data from knowledge base..."
             await loading_msg.update()
             await asyncio.sleep(0.3)  # Smooth transition
-            data_context = await _fetch_rag_data(query, filters, top_k=top_k)
+            data_context = await _fetch_rag_data(query, filters, top_k=top_k, target_namespaces=target_namespaces)
         
         loading_msg.content = "📈 Generating interactive chart..."
         await loading_msg.update()
@@ -93,7 +95,7 @@ async def handle_visualization_request(query: str, needs_rag: bool, filters: dic
         await cl.Message(content=f"Error generating visualization: {str(e)}").send()
 
 
-async def _fetch_rag_data(query: str, filters: dict, top_k: int = 1000) -> str:
+async def _fetch_rag_data(query: str, filters: dict, top_k: int = 2000, target_namespaces: Optional[List[str]] = None) -> str:
     """
     Fetch data from RAG/knowledge base with dynamic top_k
     
@@ -101,15 +103,26 @@ async def _fetch_rag_data(query: str, filters: dict, top_k: int = 1000) -> str:
         query: User's query text
         filters: Filters to apply (if any)
         top_k: Number of records to fetch (default: 1000)
+        target_namespaces: Optional list of specific namespaces to query
     
     Returns:
         Formatted data context string
     """
+    # Log filters before RAG query with better formatting
+    print("\n" + "="*80)
+    print("📊 VISUALIZATION HANDLER - RAG QUERY")
+    print("="*80)
+    print(f"  Query: {query}")
+    print(f"  Filters: {filters}")
+    print(f"  Top K: {top_k}")
+    print("="*80 + "\n")
+    
     rag_results = await asyncio.to_thread(
         perform_rag_query,
         query,
         top_k=top_k,
-        filter_dict=filters
+        filter_dict=filters,
+        target_namespaces=target_namespaces
     )
     
     if rag_results:

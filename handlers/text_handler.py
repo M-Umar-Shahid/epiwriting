@@ -3,11 +3,12 @@ Text handler for Epiwriting application
 Handles all text-based responses with RAG integration
 """
 
+from typing import Optional, List
 import chainlit as cl
 import asyncio
 from services.openai import get_openai_service
 from services.db_service import get_db_pool
-from utils.prompts import get_system_instructions, format_prompt_template, format_rag_context_message
+from utils.prompts import get_system_instructions, format_rag_context_message
 from utils.rag_utils import (
     perform_rag_query,
     format_context_for_openai,
@@ -22,7 +23,7 @@ from utils.message_utils import (
 )
 
 
-async def handle_text_response(query: str, needs_rag: bool, filters: dict, openai_service, chat_history: list, loading_msg: cl.Message = None):
+async def handle_text_response(query: str, needs_rag: bool, filters: dict, target_namespaces: Optional[List[str]], openai_service, chat_history: list, loading_msg: cl.Message = None):
     """
     Handle text-based responses with optional RAG integration
     
@@ -30,6 +31,7 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
         query: User's query text
         needs_rag: Whether to fetch data from knowledge base
         filters: Filters to apply to RAG query (if any)
+        target_namespaces: Optional list of specific namespaces to query
         openai_service: OpenAI service instance
         chat_history: Previous conversation history
         loading_msg: Optional existing loading message to reuse
@@ -44,10 +46,20 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
             loading_msg.content = "📚 Searching knowledge base..."
             await loading_msg.update()
             await asyncio.sleep(0.3)  # Smooth transition
+            
+            # Log filters before RAG query with better formatting
+            print("\n" + "="*80)
+            print("📊 TEXT HANDLER - RAG QUERY")
+            print("="*80)
+            print(f"  Query: {query}")
+            print(f"  Filters: {filters}")
+            print("="*80 + "\n")
+            
             rag_results = await asyncio.to_thread(
                 perform_rag_query, 
                 query, 
-                filter_dict=filters
+                filter_dict=filters,
+                target_namespaces=target_namespaces
             )
             context = format_context_for_openai(rag_results)
         else:
@@ -88,7 +100,7 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
             print(f"Warning: failed to get available datasets for '{disease_name}': {e}")
         
         # Try to get prompt from database first, then fallback to function
-        default_prompt = None
+        base_prompt_from_db = None
         if disease_name:
             try:
                 pool = await get_db_pool()
@@ -100,16 +112,21 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, opena
                 async with pool.acquire() as conn:
                     row = await conn.fetchrow(query, disease_name)
                     if row and row.get("systemPrompt"):
-                        template = row.get("systemPrompt")
-                        # Format the template with disease name and datasets
-                        default_prompt = format_prompt_template(template, disease_name, available_datasets)
-                        print(f"Using prompt from database for '{disease_name}'")
+                        base_prompt_from_db = row.get("systemPrompt")
+                        print(f"Found prompt in database for '{disease_name}'")
             except Exception as e:
                 print(f"Warning: failed to fetch system prompt from database for '{disease_name}': {e}")
         
-        # Fallback to function if database prompt not found
-        if not default_prompt:
-            default_prompt = get_system_instructions(disease_name, available_datasets)
+        # Get system instructions with base prompt from DB (if found) and append disease name + datasets
+        default_prompt = get_system_instructions(
+            disease_name=disease_name,
+            available_datasets=available_datasets,
+            base_prompt=base_prompt_from_db
+        )
+        
+        if base_prompt_from_db:
+            print(f"Using prompt from database with appended disease info and datasets for '{disease_name}'")
+        else:
             print(f"Using default system instructions (no database prompt found) for '{disease_name}'")
         
         system_message = build_system_message(default_prompt)
