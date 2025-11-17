@@ -7,4 +7,4 @@ export const STRIPE_USER_SUBSCRIPTIONS = `${BASE_URL}/api/v1/stripe/user-subscri
 export const STRIPE_CANCEL_SUBSCRIPTION = `${BASE_URL}/api/v1/stripe/cancel-subscription`;
 export const ADMIN_DISEASES_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases`;
 export const ADMIN_DISEASE_BY_ID_ENDPOINT = `${BASE_URL}/api/v1/admin/diseases/:id`;
-export const USER_PROFILE = `${BASE_URL}/api/v1/user`;
+export const USER_PROFILE = `${BASE_URL}/api/v1/user/:identifier`;

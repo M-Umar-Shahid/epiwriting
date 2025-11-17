@@ -47,8 +47,8 @@ const ProfilePage = () => {
       try {
         if (!user?.identifier) return;
         const response = await api.get<UserProfile>(
-          `${USER_PROFILE}?identifier=${encodeURIComponent(user.identifier)}`
-        );
+          USER_PROFILE.replace(':identifier', encodeURIComponent(user.identifier))
+        );        
         setProfile(response);
       } catch (error) {
         toast.error('Failed to load profile information');
@@ -74,11 +74,14 @@ const ProfilePage = () => {
     try {
       setLoading(true);
 
-      await api.put(USER_PROFILE, {
-        email: user?.identifier,
-        newName: data.newName || undefined,
-        newPassword: data.newPassword || undefined
-      });
+      await api.put(
+        USER_PROFILE.replace(':identifier', encodeURIComponent(user!.identifier)),
+        {
+          newName: data.newName || undefined,
+          newPassword: data.newPassword || undefined
+        }
+      );
+      
 
       toast.success('Profile updated successfully!');
 
