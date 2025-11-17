@@ -12,8 +12,8 @@ import { TextField } from '@/override/components/ui/textfield';
 import { USER_PROFILE } from '@/override/lib/constants';
 
 interface ProfileForm {
-  newName: string;
-  newPassword: string;
+  name: string;
+  password: string;
   confirmPassword: string;
 }
 
@@ -42,13 +42,21 @@ const ProfilePage = () => {
     formState: { errors }
   } = useForm<ProfileForm>();
 
+  const nameValue = watch('name');
+  const passwordValue = watch('password');
+
+  const isPasswordValid = !errors.password && passwordValue?.length > 0;
+
+  const isSubmitDisabled = !(isPasswordValid || (nameValue?.length > 0));
+
+
   useEffect(() => {
     const fetchProfile = async () => {
       try {
         if (!user?.identifier) return;
         const response = await api.get<UserProfile>(
-          `${USER_PROFILE}?identifier=${encodeURIComponent(user.identifier)}`
-        );
+          USER_PROFILE.replace(':identifier', encodeURIComponent(user.identifier))
+        );        
         setProfile(response);
       } catch (error) {
         toast.error('Failed to load profile information');
@@ -63,32 +71,28 @@ const ProfilePage = () => {
   const handleLogout = () => logout(true);
   const handleBack = () => navigate('/');
 
-  // ✅ Handle profile update (name + password)
   const onSubmit = async (data: ProfileForm) => {
-    // Validate password fields (if user entered one)
-    if (data.newPassword && data.newPassword !== data.confirmPassword) {
-      toast.error('Passwords do not match!');
-      return;
-    }
-
     try {
       setLoading(true);
 
-      await api.put(USER_PROFILE, {
-        email: user?.identifier,
-        newName: data.newName || undefined,
-        newPassword: data.newPassword || undefined
-      });
+      await api.put(
+        USER_PROFILE.replace(':identifier', encodeURIComponent(user!.identifier)),
+        {
+          name: data.name || undefined,
+          password: data.password || undefined
+        }
+      );
+      
 
       toast.success('Profile updated successfully!');
 
       // Update displayed name immediately
-      if (data.newName) {
-        setProfile((prev) => ({ ...prev, name: data.newName }));
+      if (data.name) {
+        setProfile((prev) => ({ ...prev, name: data.name }));
       }
 
       // Reset only password fields
-      reset({ newPassword: '', confirmPassword: '' });
+      reset({ password: '', confirmPassword: '' });
     } catch (err: any) {
       const errorMessage =
         err.response?.data?.detail || err.message || 'Something went wrong';
@@ -169,7 +173,7 @@ const ProfilePage = () => {
               label="Name"
               type="text"
               placeholder="Enter new name"
-              register={register('newName')}
+              register={register('name')}
             />
 
             {/* Password */}
@@ -178,7 +182,7 @@ const ProfilePage = () => {
               label="New Password"
               type="password"
               placeholder="Enter new password (optional)"
-              register={register('newPassword', {
+              register={register('password', {
                 validate: (text) => {
                   if (!text) return true;
                   if (text.length < 8)
@@ -194,7 +198,7 @@ const ProfilePage = () => {
                   return true;
                 }
               })}
-              error={errors.newPassword}
+              error={errors.password}
               showPasswordToggle
             />
 
@@ -206,8 +210,8 @@ const ProfilePage = () => {
               placeholder="Confirm new password"
               register={register('confirmPassword', {
                 validate: (value) =>
-                  !watch('newPassword') ||
-                  value === watch('newPassword') ||
+                  !watch('password') ||
+                  value === watch('password') ||
                   'Passwords do not match'
               })}
               error={errors.confirmPassword}
@@ -216,7 +220,7 @@ const ProfilePage = () => {
 
             <Button
               type="submit"
-              disabled={loading}
+              disabled={isSubmitDisabled}
               className="w-full bg-primary text-white hover:bg-primary/90"
             >
               {loading ? 'Updating...' : 'Save Changes'}
