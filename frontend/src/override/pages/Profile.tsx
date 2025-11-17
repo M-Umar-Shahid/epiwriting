@@ -12,8 +12,8 @@ import { TextField } from '@/override/components/ui/textfield';
 import { USER_PROFILE } from '@/override/lib/constants';
 
 interface ProfileForm {
-  newName: string;
-  newPassword: string;
+  Name: string;
+  Password: string;
   confirmPassword: string;
 }
 
@@ -66,7 +66,7 @@ const ProfilePage = () => {
   // ✅ Handle profile update (name + password)
   const onSubmit = async (data: ProfileForm) => {
     // Validate password fields (if user entered one)
-    if (data.newPassword && data.newPassword !== data.confirmPassword) {
+    if (data.Password && data.Password !== data.confirmPassword) {
       toast.error('Passwords do not match!');
       return;
     }
@@ -77,8 +77,8 @@ const ProfilePage = () => {
       await api.put(
         USER_PROFILE.replace(':identifier', encodeURIComponent(user!.identifier)),
         {
-          newName: data.newName || undefined,
-          newPassword: data.newPassword || undefined
+          Name: data.Name || undefined,
+          Password: data.Password || undefined
         }
       );
       
@@ -86,12 +86,12 @@ const ProfilePage = () => {
       toast.success('Profile updated successfully!');
 
       // Update displayed name immediately
-      if (data.newName) {
-        setProfile((prev) => ({ ...prev, name: data.newName }));
+      if (data.Name) {
+        setProfile((prev) => ({ ...prev, name: data.Name }));
       }
 
       // Reset only password fields
-      reset({ newPassword: '', confirmPassword: '' });
+      reset({ Password: '', confirmPassword: '' });
     } catch (err: any) {
       const errorMessage =
         err.response?.data?.detail || err.message || 'Something went wrong';
@@ -172,7 +172,7 @@ const ProfilePage = () => {
               label="Name"
               type="text"
               placeholder="Enter new name"
-              register={register('newName')}
+              register={register('Name')}
             />
 
             {/* Password */}
@@ -181,7 +181,7 @@ const ProfilePage = () => {
               label="New Password"
               type="password"
               placeholder="Enter new password (optional)"
-              register={register('newPassword', {
+              register={register('Password', {
                 validate: (text) => {
                   if (!text) return true;
                   if (text.length < 8)
@@ -197,7 +197,7 @@ const ProfilePage = () => {
                   return true;
                 }
               })}
-              error={errors.newPassword}
+              error={errors.Password}
               showPasswordToggle
             />
 
@@ -209,8 +209,8 @@ const ProfilePage = () => {
               placeholder="Confirm new password"
               register={register('confirmPassword', {
                 validate: (value) =>
-                  !watch('newPassword') ||
-                  value === watch('newPassword') ||
+                  !watch('Password') ||
+                  value === watch('Password') ||
                   'Passwords do not match'
               })}
               error={errors.confirmPassword}
