@@ -12,8 +12,8 @@ import { TextField } from '@/override/components/ui/textfield';
 import { USER_PROFILE } from '@/override/lib/constants';
 
 interface ProfileForm {
-  Name: string;
-  Password: string;
+  name: string;
+  password: string;
   confirmPassword: string;
 }
 
@@ -42,6 +42,14 @@ const ProfilePage = () => {
     formState: { errors }
   } = useForm<ProfileForm>();
 
+  const nameValue = watch('name');
+  const passwordValue = watch('password');
+
+  const isPasswordValid = !errors.password && passwordValue?.length > 0;
+
+  const isSubmitDisabled = !(isPasswordValid || (nameValue?.length > 0));
+
+
   useEffect(() => {
     const fetchProfile = async () => {
       try {
@@ -63,22 +71,15 @@ const ProfilePage = () => {
   const handleLogout = () => logout(true);
   const handleBack = () => navigate('/');
 
-  // ✅ Handle profile update (name + password)
   const onSubmit = async (data: ProfileForm) => {
-    // Validate password fields (if user entered one)
-    if (data.Password && data.Password !== data.confirmPassword) {
-      toast.error('Passwords do not match!');
-      return;
-    }
-
     try {
       setLoading(true);
 
       await api.put(
         USER_PROFILE.replace(':identifier', encodeURIComponent(user!.identifier)),
         {
-          Name: data.Name || undefined,
-          Password: data.Password || undefined
+          name: data.name || undefined,
+          password: data.password || undefined
         }
       );
       
@@ -86,12 +87,12 @@ const ProfilePage = () => {
       toast.success('Profile updated successfully!');
 
       // Update displayed name immediately
-      if (data.Name) {
-        setProfile((prev) => ({ ...prev, name: data.Name }));
+      if (data.name) {
+        setProfile((prev) => ({ ...prev, name: data.name }));
       }
 
       // Reset only password fields
-      reset({ Password: '', confirmPassword: '' });
+      reset({ password: '', confirmPassword: '' });
     } catch (err: any) {
       const errorMessage =
         err.response?.data?.detail || err.message || 'Something went wrong';
@@ -172,7 +173,7 @@ const ProfilePage = () => {
               label="Name"
               type="text"
               placeholder="Enter new name"
-              register={register('Name')}
+              register={register('name')}
             />
 
             {/* Password */}
@@ -181,7 +182,7 @@ const ProfilePage = () => {
               label="New Password"
               type="password"
               placeholder="Enter new password (optional)"
-              register={register('Password', {
+              register={register('password', {
                 validate: (text) => {
                   if (!text) return true;
                   if (text.length < 8)
@@ -197,7 +198,7 @@ const ProfilePage = () => {
                   return true;
                 }
               })}
-              error={errors.Password}
+              error={errors.password}
               showPasswordToggle
             />
 
@@ -209,8 +210,8 @@ const ProfilePage = () => {
               placeholder="Confirm new password"
               register={register('confirmPassword', {
                 validate: (value) =>
-                  !watch('Password') ||
-                  value === watch('Password') ||
+                  !watch('password') ||
+                  value === watch('password') ||
                   'Passwords do not match'
               })}
               error={errors.confirmPassword}
@@ -219,7 +220,7 @@ const ProfilePage = () => {
 
             <Button
               type="submit"
-              disabled={loading}
+              disabled={isSubmitDisabled}
               className="w-full bg-primary text-white hover:bg-primary/90"
             >
               {loading ? 'Updating...' : 'Save Changes'}

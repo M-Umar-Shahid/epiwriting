@@ -14,7 +14,7 @@ export default function DiseasesList() {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const ADMIN_EMAIL = "admin@gmail.com"; 
+  const ADMIN_EMAIL = "admin@admin.com"; 
 
   useEffect(() => {
     const fetchDiseases = async () => {
@@ -131,6 +131,7 @@ export default function DiseasesList() {
                       {user?.identifier === ADMIN_EMAIL && (
                         <Button
                           variant="outline"
+                          className="rounded-lg ml-3 hover:bg-red-400"
                           onClick={() =>
                             handleToggleVisibility(disease.id, disease.isVisible)
                           }
