@@ -72,6 +72,27 @@ class OpenAIService:
                 {"role": "user", "content": analysis_prompt}
             ]
             
+            # Log the prompt being sent for query analysis
+            print("\n" + "="*80)
+            print("📤 PROMPT SENT TO OPENAI (analyze_query)")
+            print("="*80)
+            print(f"Model: gpt-4o-mini")
+            print(f"Temperature: 0.1")
+            print(f"Response Format: json_object")
+            print("-"*80)
+            for i, msg in enumerate(messages):
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                # Truncate very long content for readability
+                if isinstance(content, str) and len(content) > 2000:
+                    content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
+                else:
+                    content_preview = content
+                print(f"\n[{i}] Role: {role.upper()}")
+                print(f"Content:\n{content_preview}")
+                print("-"*80)
+            print("="*80 + "\n")
+            
             response = await self.client.chat.completions.create(
                 model="gpt-4o-mini",
                 messages=messages,
@@ -216,14 +237,38 @@ CRITICAL REQUIREMENTS:
 Return the chart configuration now."""
 
         try:
+            # Log the prompt being sent for chart generation
+            chart_messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+            
+            print("\n" + "="*80)
+            print("📤 PROMPT SENT TO OPENAI (generate_chart_config)")
+            print("="*80)
+            print(f"Model: gpt-4o")
+            print(f"Temperature: 0.3")
+            print(f"Max Tokens: 3000")
+            print(f"Response Format: json_object")
+            print("-"*80)
+            for i, msg in enumerate(chart_messages):
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                # Truncate very long content for readability
+                if isinstance(content, str) and len(content) > 2000:
+                    content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
+                else:
+                    content_preview = content
+                print(f"\n[{i}] Role: {role.upper()}")
+                print(f"Content:\n{content_preview}")
+                print("-"*80)
+            print("="*80 + "\n")
+            
             # Use gpt-4o for better quality (not gpt-4o-mini)
             # Temperature 0.3 for creative design while maintaining data accuracy
             resp = await self.client.chat.completions.create(
                 model="gpt-4o",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
+                messages=chart_messages,
                 temperature=0.3,
                 max_tokens=3000,  # Increased for full chart configs
                 response_format={"type": "json_object"},
@@ -350,6 +395,37 @@ Return the chart configuration now."""
         """
         if not self.client:
             raise ValueError("OpenAI client is not available. Please check your API key configuration.")
+        
+        # Log the full prompt being sent to OpenAI
+        print("\n" + "="*80)
+        print("📤 PROMPT SENT TO OPENAI (stream_chat_completion)")
+        print("="*80)
+        print(f"Model: {model}")
+        print(f"Temperature: {temperature}")
+        print(f"Max Completion Tokens: {max_completion_tokens}")
+        print(f"Total Messages: {len(messages)}")
+        print("-"*80)
+        for i, msg in enumerate(messages):
+            # Handle both dict and string message formats
+            if isinstance(msg, dict):
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+            elif isinstance(msg, str):
+                role = "raw_string"
+                content = msg
+            else:
+                role = "unknown"
+                content = str(msg)
+            
+            # Truncate very long content for readability
+            if isinstance(content, str) and len(content) > 2000:
+                content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
+            else:
+                content_preview = content
+            print(f"\n[{i}] Role: {role.upper()}")
+            print(f"Content:\n{content_preview}")
+            print("-"*80)
+        print("="*80 + "\n")
         
         # Base parameters
         create_params = {

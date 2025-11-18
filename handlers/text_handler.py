@@ -28,7 +28,7 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, targe
     Handle text-based responses with optional RAG integration
     
     Args:
-        query: User's query text
+        query: User's query text (this is message.content from chat_handler)
         needs_rag: Whether to fetch data from knowledge base
         filters: Filters to apply to RAG query (if any)
         target_namespaces: Optional list of specific namespaces to query
@@ -36,6 +36,9 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, targe
         chat_history: Previous conversation history
         loading_msg: Optional existing loading message to reuse
     """
+    # Save the original user message (message.content) before it gets overwritten
+    user_message = query
+    
     try:
         # Use provided loading message or create new one
         if loading_msg is None:
@@ -132,18 +135,14 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, targe
         system_message = build_system_message(default_prompt)
         
         context_message = None
-        context_ack = None
         if needs_rag and context != "No specific knowledge base data needed for this query.":
             context_message = build_user_message(format_rag_context_message(context))
-            context_ack = build_assistant_message(
-                "I understand. I will use this knowledge base context to answer the user's questions accurately."
-            )
         
         messages = manage_token_budget(
             system_message=system_message,
             rag_context_message=context_message,
-            rag_ack_message=context_ack,
             chat_history=chat_history,
+            user_query=user_message,  # Use the original message.content from chat_handler
             max_total_input_tokens=200000  # GPT-5 input limit is 200k tokens
         )
 
@@ -199,19 +198,15 @@ async def generate_text_analysis(query: str, data_context: str, openai_service, 
         )
         
         context_message = None
-        context_ack = None
         if data_context and data_context != "No specific knowledge base data needed for this query.":
             context_message = build_user_message(format_rag_context_message(data_context))
-            context_ack = build_assistant_message(
-                "I understand. I will use this knowledge base context to answer the user's questions accurately."
-            )
         
         # Use token management for this shorter task
         messages = manage_token_budget(
             system_message=system_message,
             rag_context_message=context_message,
-            rag_ack_message=context_ack,
             chat_history=chat_history,
+            user_query=query,
             max_total_input_tokens=200000  # GPT-5 input limit is 200k tokens
         )
         

@@ -432,8 +432,8 @@ def truncate_chat_history(
 def manage_token_budget(
     system_message: Dict[str, Any],
     rag_context_message: Dict[str, Any],
-    rag_ack_message: Dict[str, Any],
     chat_history: List[Dict[str, Any]],
+    user_query: str = None,
     max_total_input_tokens: int = 200000  # GPT-5 input limit is 200k tokens
 ) -> List[Dict[str, Any]]:
     """
@@ -442,13 +442,14 @@ def manage_token_budget(
     Priority order:
     1. System message (always included)
     2. RAG context (always included - no truncation)
-    3. Chat history (always included - no truncation)
+    3. Chat history with heading (always included if available - no truncation)
+    4. User query with heading (always included if provided - appears after chat history)
     
     Args:
         system_message: System instructions
         rag_context_message: RAG context from knowledge base
-        rag_ack_message: Assistant acknowledgment of context
         chat_history: Full chat history
+        user_query: User's current query
         max_total_input_tokens: Maximum total input tokens (default: 200k for GPT-5)
         
     Returns:
@@ -458,20 +459,41 @@ def manage_token_budget(
     messages = [system_message]
     
     # Add RAG context if available (NO TRUNCATION)
-    if rag_context_message and rag_ack_message:
-        messages.extend([rag_context_message, rag_ack_message])
+    if rag_context_message :
+        messages.extend([rag_context_message])
     
-    # Add full chat history (NO TRUNCATION)
+    # Add full chat history (NO TRUNCATION) with heading
     # Filter out system messages from history (they're added separately)
     filtered_history = [msg for msg in chat_history if msg.get("role") != "system"]
-    messages.extend(filtered_history)
     
-    # Log exact token usage using tiktoken
+    # Build a combined message with chat history and user query sections
+    sections = []
+    
+    # Add chat history section with heading
+    if filtered_history:
+        sections.append("=== CHAT HISTORY ===")
+        # Format chat history as text
+        for msg in filtered_history:
+            role = msg.get("role", "unknown")
+            content = msg.get("content", "")
+            sections.append(f"{role.capitalize()}: {content}")
+    
+    # Add user query section with heading (appears after chat history)
+    if user_query:
+        sections.append("\n=== USER QUERY ===")
+        sections.append(user_query)
+    
+    # Create a single user message with all sections if we have content
+    if sections:
+        combined_content = "\n\n".join(sections)
+        combined_message = build_user_message(combined_content)
+        messages.append(combined_message)
+
     total_tokens = count_message_tokens(messages)
     system_tokens = count_message_tokens([system_message])
     rag_tokens = 0
-    if rag_context_message and rag_ack_message:
-        rag_tokens = count_message_tokens([rag_context_message, rag_ack_message])
+    if rag_context_message :
+        rag_tokens = count_message_tokens([rag_context_message])
     history_tokens = count_message_tokens(filtered_history) if filtered_history else 0
     
     print(f"\n💰 Token Count (Exact - using tiktoken):")
