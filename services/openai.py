@@ -5,7 +5,7 @@ Handles all OpenAI API interactions
 
 from openai import AsyncOpenAI, OpenAI
 from core.config import settings
-from utils.prompts import get_query_analysis_prompt, get_dynamic_top_k_prompt
+from utils.prompts import get_query_analysis_prompt, get_chart_generation_system_prompt
 from typing import Dict, Any, Optional, Tuple, List
 import json
 import base64
@@ -44,10 +44,10 @@ class OpenAIService:
             disease_name: Name of the current disease profile (optional)
             
         Returns:
-            Tuple of (needs_rag, filters, needs_visualization, target_namespaces)
+            Tuple of (needs_rag, filters, needs_visualization, response_type, target_namespaces)
         """
         if not self.client:
-            return (True, None, False, None)  # Default to RAG without filters, all namespaces
+            return (True, None, False, "text_only", None)  # Default to RAG without filters, text only, all namespaces
         
         try:
             # Format chat history for the prompt
@@ -91,11 +91,22 @@ class OpenAIService:
             
             result = json.loads(raw_response)
             
-            # Extract the four decisions
+            # Extract the five decisions
             needs_rag = result.get("needs_rag", True)
             filters = result.get("filters", None)
             needs_visualization = result.get("needs_visualization", False)
+            response_type = result.get("response_type", "text_only")
             target_namespaces = result.get("target_namespaces", None)
+            
+            # Validate response_type
+            valid_response_types = ["text_only", "visualization_only", "text_and_visualization", "multiple_visualizations", "visualization_with_text"]
+            if response_type not in valid_response_types:
+                print(f"  ⚠️  Invalid response_type '{response_type}', defaulting to 'text_only'")
+                # Auto-detect based on needs_visualization
+                if needs_visualization:
+                    response_type = "visualization_with_text"  # Default for visualization requests
+                else:
+                    response_type = "text_only"
             
             # Log parsed results before cleaning
             print("\n" + "-"*80)
@@ -104,6 +115,7 @@ class OpenAIService:
             print(f"  Needs RAG (raw): {needs_rag}")
             print(f"  Filters (raw): {filters}")
             print(f"  Needs Visualization (raw): {needs_visualization}")
+            print(f"  Response Type (raw): {response_type}")
             print(f"  Target Namespaces (raw): {target_namespaces}")
             print("-"*80 + "\n")
             
@@ -128,131 +140,11 @@ class OpenAIService:
                 else:
                     print(f"  ✅ Target namespaces: {target_namespaces}")
             
-            return (needs_rag, filters, needs_visualization, target_namespaces)
+            return (needs_rag, filters, needs_visualization, response_type, target_namespaces)
                 
         except Exception as e:
             print(f"Error in analyze_query: {e}")
-            return (True, None, False, None)  # Default to RAG without filters, all namespaces
-    
-    async def determine_top_k(self, query_text: str, chat_history: Optional[str] = None, is_visualization: bool = False) -> int:
-        """
-        Determine optimal top_k value for RAG queries based on query complexity.
-        For visualizations, typically needs more records.
-        
-        Args:
-            query_text: User's query text
-            chat_history: Previous conversation history (formatted as string)
-            is_visualization: Whether this is for a visualization request
-            
-        Returns:
-            Optimal top_k value (between 100 and 10000)
-        """
-        if not self.client:
-            # Default values based on visualization flag
-            return 5000 if is_visualization else 1000
-        
-        try:
-            # Format chat history for the prompt
-            history_text = chat_history or ""
-            
-            # Get the dynamic top_k prompt
-            analysis_prompt = get_dynamic_top_k_prompt(query_text, history_text)
-            
-            # Simple message structure for analysis
-            messages = [
-                {"role": "system", "content": "You are a helpful assistant that analyzes queries and determines optimal data retrieval parameters. Return only valid JSON."},
-                {"role": "user", "content": analysis_prompt}
-            ]
-            
-            response = await self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=messages,
-                temperature=0.1,
-                response_format={"type": "json_object"}
-            )
-            
-            # Parse the response
-            raw_response = response.choices[0].message.content
-            result = json.loads(raw_response)
-            
-            # Extract top_k value
-            top_k = result.get("top_k", 1000)
-            
-            # Clamp between 100 and 10000
-            top_k = max(100, min(10000, int(top_k)))
-            
-            # For visualizations, ensure minimum of 2000
-            if is_visualization and top_k < 2000:
-                top_k = 2000
-            
-            print(f"Determined top_k: {top_k} (reasoning: {result.get('reasoning', 'N/A')})")
-            
-            return top_k
-                
-        except Exception as e:
-            print(f"Error in determine_top_k: {e}")
-            # Default values based on visualization flag
-            return 5000 if is_visualization else 1000
-    
-    async def determine_top_k(self, query_text: str, chat_history: Optional[str] = None, is_visualization: bool = False) -> int:
-        """
-        Determine optimal top_k value for RAG queries based on query complexity.
-        For visualizations, typically needs more records.
-        
-        Args:
-            query_text: User's query text
-            chat_history: Previous conversation history (formatted as string)
-            is_visualization: Whether this is for a visualization request
-            
-        Returns:
-            Optimal top_k value (between 100 and 10000)
-        """
-        if not self.client:
-            # Default values based on visualization flag
-            return 5000 if is_visualization else 1000
-        
-        try:
-            # Format chat history for the prompt
-            history_text = chat_history or ""
-            
-            # Get the dynamic top_k prompt
-            analysis_prompt = get_dynamic_top_k_prompt(query_text, history_text)
-            
-            # Simple message structure for analysis
-            messages = [
-                {"role": "system", "content": "You are a helpful assistant that analyzes queries and determines optimal data retrieval parameters. Return only valid JSON."},
-                {"role": "user", "content": analysis_prompt}
-            ]
-            
-            response = await self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=messages,
-                temperature=0.1,
-                response_format={"type": "json_object"}
-            )
-            
-            # Parse the response
-            raw_response = response.choices[0].message.content
-            result = json.loads(raw_response)
-            
-            # Extract top_k value
-            top_k = result.get("top_k", 1000)
-            
-            # Clamp between 100 and 10000
-            top_k = max(100, min(10000, int(top_k)))
-            
-            # For visualizations, ensure minimum of 2000
-            if is_visualization and top_k < 2000:
-                top_k = 2000
-            
-            print(f"Determined top_k: {top_k} (reasoning: {result.get('reasoning', 'N/A')})")
-            
-            return top_k
-                
-        except Exception as e:
-            print(f"Error in determine_top_k: {e}")
-            # Default values based on visualization flag
-            return 5000 if is_visualization else 1000
+            return (True, None, False, "text_only", None)  # Default to RAG without filters, text only, all namespaces
     
     async def generate_chart_config(
         self,
@@ -261,75 +153,133 @@ class OpenAIService:
         chat_history: Optional[str] = None
     ) -> Optional[Dict]:
         """
-        Ask GPT to turn raw RAG data + query into a Plotly JSON spec.
-        Uses gpt-4o-mini for fast, cheap chart configuration.
+        Generate a beautiful, professional Plotly chart configuration using GPT-4o.
+        Returns full Plotly JSON with data, layout, and config for interactive charts.
+        
+        This function uses a professional system prompt to create publication-ready charts
+        that match ChatGPT Custom GPT quality with proper styling, colors, and interactivity.
         
         Args:
-            data_context: Raw data from knowledge base
+            data_context: Raw data from knowledge base (formatted context)
             user_query: User's visualization request
             chat_history: Previous conversation history (optional)
             
         Returns:
-            Dictionary with chart configuration or None on error
+            Dictionary with full Plotly configuration:
+            {
+                "data": [...],      # Plotly trace objects
+                "layout": {...},    # Plotly layout object
+                "config": {...}     # Optional: Plotly config for toolbar
+            }
+            Returns None on error
         """
         if not self.client:
             return None
         
-        prompt = f"""You are a data-visualisation expert.  
-Given the user query and the raw data below, output **only** a valid JSON object that
-describes ONE Plotly chart.
+        # Get the professional chart generation system prompt
+        system_prompt = get_chart_generation_system_prompt()
+        
+        # Build user prompt with data and context
+        history_section = ""
+        if chat_history:
+            history_section = f"""
+CHAT HISTORY (for context):
+{chat_history}
 
-User query: {user_query}
-Chat history (for context, ignore if empty):
-{chat_history or "None"}
+---
+"""
+        
+        # Truncate data context to avoid token limits (keep enough for good charts)
+        # For chart generation, we need more data than image generation
+        data_preview = data_context[:12000]  # Increased for better data coverage
+        
+        # If data is very long, add truncation notice
+        if len(data_context) > 12000:
+            data_preview += "\n\n[Additional data available but truncated for context length]"
+        
+        user_prompt = f"""{history_section}USER QUERY: {user_query}
 
-Raw data (CSV-like or JSON-like, you must extract numbers):
-{data_context[:8000]}
+RAW DATA FROM KNOWLEDGE BASE (extract EXACT numbers from this data):
+{data_preview}
 
---- INSTRUCTIONS ---
-* Choose the **best** chart type: "bar", "pie", "line", "scatter", "area", "heatmap", "choropleth"
-* Provide **exact** numbers – never hallucinate.
-* Return ONLY JSON, no markdown, no explanation.
+---
+Based on the user query and the raw data above, generate a beautiful, professional interactive Plotly chart.
 
-For bar, line, scatter, area, and PIE charts (ALWAYS use x_data and y_data):
-{{
-  "chart_type": "bar|pie|line|scatter|area",
-  "title": "Short descriptive title",
-  "x_data": ["label1", "label2", ...],          # strings (for PIE: slice names)
-  "y_data": [12, 34, ...],                     # numbers (for PIE: slice values)
-  "labels": {{"x": "X-axis label", "y": "Y-axis label"}}   # optional
-}}
+CRITICAL REQUIREMENTS:
+1. **CHART TYPE**: If the user explicitly mentions a chart type (e.g., "pie chart", "bar chart", "line chart"), you MUST use that exact chart type. Otherwise, default to LINE CHART for trends over time.
+2. **PIE CHARTS**: If creating a pie chart, use "labels" and "values" fields (NOT "x" and "y"). Format: {{"type": "pie", "labels": [...], "values": [...]}}
+3. Extract EXACT numbers from the data - never invent or estimate values
+4. Use the professional styling rules from the system prompt
+5. Return ONLY valid JSON with "data" and "layout" keys
+6. No markdown, no code blocks, no explanations - just pure JSON
 
-For heatmaps (when comparing two dimensions):
-{{
-  "chart_type": "heatmap",
-  "title": "Short descriptive title",
-  "x_data": ["col1", "col2", ...],             # column labels
-  "y_data": ["row1", "row2", ...],             # row labels  
-  "z_data": [[v11, v12, ...], [v21, v22, ...]], # 2D array of values
-  "labels": {{"x": "X-axis label", "y": "Y-axis label"}}
-}}
-
-For choropleth maps (geographic data by state/country):
-{{
-  "chart_type": "choropleth",
-  "title": "Short descriptive title",
-  "locations": ["SP", "RJ", "MG", ...],        # state/country codes
-  "values": [100, 200, 150, ...],              # values for each location
-  "locationmode": "Brazil"                     # "Brazil" or "USA-states"
-}}"""
+Return the chart configuration now."""
 
         try:
+            # Use gpt-4o for better quality (not gpt-4o-mini)
+            # Temperature 0.3 for creative design while maintaining data accuracy
             resp = await self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.0,
+                model="gpt-4o",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                temperature=0.3,
+                max_tokens=3000,  # Increased for full chart configs
                 response_format={"type": "json_object"},
             )
+            
             raw = resp.choices[0].message.content.strip()
-            return json.loads(raw)
+            
+            # Clean up JSON if wrapped in markdown code blocks
+            if raw.startswith("```json"):
+                raw = raw[7:]
+            elif raw.startswith("```"):
+                raw = raw[3:]
+            if raw.endswith("```"):
+                raw = raw[:-3]
+            
+            raw = raw.strip()
+            
+            # Parse JSON
+            chart_config = json.loads(raw)
+            
+            # Ensure we have the required structure
+            if "data" not in chart_config:
+                print(f"Warning: Chart config missing 'data' key. Got keys: {chart_config.keys()}")
+                return None
+            
+            if "layout" not in chart_config:
+                print(f"Warning: Chart config missing 'layout' key. Adding default layout.")
+                chart_config["layout"] = {}
+            
+            # Add professional config for interactive toolbar if not present
+            if "config" not in chart_config:
+                chart_config["config"] = {
+                    "responsive": True,
+                    "displayModeBar": True,
+                    "displaylogo": False,
+                    "modeBarButtonsToRemove": ["sendDataToCloud", "lasso2d", "select2d"],
+                    "toImageButtonOptions": {
+                        "format": "png",
+                        "filename": "chart",
+                        "height": 600,
+                        "width": 1000,
+                        "scale": 2
+                    }
+                }
+            
+            print(f"✅ Generated chart config with {len(chart_config.get('data', []))} trace(s)")
+            return chart_config
+            
+        except json.JSONDecodeError as e:
+            print(f"Error parsing chart config JSON: {e}")
+            print(f"Raw response: {raw[:500]}...")
+            return None
         except Exception as e:
             print(f"Error generating chart config: {e}")
+            import traceback
+            print(traceback.format_exc())
             return None
     
     def generate_image(self, prompt: str, size: str = "1792x1024") -> Optional[Dict[str, Any]]:

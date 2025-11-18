@@ -144,7 +144,7 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, targe
             rag_context_message=context_message,
             rag_ack_message=context_ack,
             chat_history=chat_history,
-            max_total_input_tokens=150000 
+            max_total_input_tokens=200000  # GPT-5 input limit is 200k tokens
         )
 
         
@@ -154,7 +154,7 @@ async def handle_text_response(query: str, needs_rag: bool, filters: dict, targe
             messages=messages,
             model="gpt-5-2025-08-07",
             temperature=0.1,
-            max_completion_tokens=16000
+            max_completion_tokens=32000  # Increased output tokens (GPT-5 default is ~32k)
         )
         
         finish_reason = None
@@ -206,13 +206,13 @@ async def generate_text_analysis(query: str, data_context: str, openai_service, 
                 "I understand. I will use this knowledge base context to answer the user's questions accurately."
             )
         
-        # Use token management with lower limit for this shorter task
+        # Use token management for this shorter task
         messages = manage_token_budget(
             system_message=system_message,
             rag_context_message=context_message,
             rag_ack_message=context_ack,
             chat_history=chat_history,
-            max_total_input_tokens=100000  # Lower limit for brief analysis
+            max_total_input_tokens=200000  # GPT-5 input limit is 200k tokens
         )
         
         analysis_instruction = build_user_message(

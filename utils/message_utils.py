@@ -4,6 +4,7 @@ Centralized functions for formatting messages, history, and context
 """
 
 from typing import List, Dict, Any
+import tiktoken
 
 
 def format_chat_history(chat_history: List[Dict[str, Any]], exclude_last: bool = True) -> str:
@@ -247,33 +248,97 @@ def build_assistant_message(content: str) -> Dict[str, str]:
     }
 
 
+def _get_encoding():
+    """Get tiktoken encoding for GPT-5 (cl100k_base encoding)"""
+    try:
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        # Fallback to o200k_base if cl100k_base not available (for newer models)
+        try:
+            return tiktoken.get_encoding("o200k_base")
+        except Exception:
+            # Last resort: use cl100k_base (should always be available)
+            return tiktoken.encoding_for_model("gpt-4")
+
+
+def count_message_tokens(messages: List[Dict[str, Any]], model: str = "gpt-5-2025-08-07") -> int:
+    """
+    Count exact tokens for a list of messages using tiktoken
+    
+    Args:
+        messages: List of message dictionaries
+        model: Model name (default: gpt-5-2025-08-07)
+        
+    Returns:
+        Exact token count
+    """
+    try:
+        encoding = tiktoken.encoding_for_model(model)
+    except Exception:
+        # Fallback to cl100k_base if model not found
+        encoding = _get_encoding()
+    
+    tokens_per_message = 4  # Every message follows <|start|>{role/name}\n{content}<|end|>\n
+    tokens_per_name = -1  # If there's a name, the role is omitted
+    
+    num_tokens = 0
+    for message in messages:
+        num_tokens += tokens_per_message
+        for key, value in message.items():
+            if isinstance(value, str):
+                num_tokens += len(encoding.encode(value))
+            if key == "name":
+                num_tokens += tokens_per_name
+    
+    num_tokens += 3  # Every reply is primed with <|start|>assistant<|message|>
+    return num_tokens
+
+
+def count_text_tokens(text: str, model: str = "gpt-5-2025-08-07") -> int:
+    """
+    Count exact tokens for a text string using tiktoken
+    
+    Args:
+        text: Text string
+        model: Model name (default: gpt-5-2025-08-07)
+        
+    Returns:
+        Exact token count
+    """
+    try:
+        encoding = tiktoken.encoding_for_model(model)
+    except Exception:
+        # Fallback to cl100k_base if model not found
+        encoding = _get_encoding()
+    
+    return len(encoding.encode(text))
+
+
+# Keep old function names for backward compatibility but use exact counting
 def count_message_tokens_estimate(messages: List[Dict[str, Any]]) -> int:
     """
-    Estimate token count for a list of messages (rough approximation)
+    Count exact tokens for a list of messages using tiktoken (renamed from estimate)
     
     Args:
         messages: List of message dictionaries
         
     Returns:
-        Estimated token count
+        Exact token count
     """
-    total_chars = sum(len(msg.get("content", "")) for msg in messages)
-    # Rough estimate: ~4 characters per token (conservative)
-    return total_chars // 4
+    return count_message_tokens(messages)
 
 
 def count_text_tokens_estimate(text: str) -> int:
     """
-    Estimate token count for a text string (rough approximation)
+    Count exact tokens for a text string using tiktoken (renamed from estimate)
     
     Args:
         text: Text string
         
     Returns:
-        Estimated token count
+        Exact token count
     """
-    # Rough estimate: ~4 characters per token (conservative)
-    return len(text) // 4
+    return count_text_tokens(text)
 
 
 def truncate_text_by_tokens(text: str, max_tokens: int, truncate_at_end: bool = False) -> str:
@@ -369,85 +434,58 @@ def manage_token_budget(
     rag_context_message: Dict[str, Any],
     rag_ack_message: Dict[str, Any],
     chat_history: List[Dict[str, Any]],
-    max_total_input_tokens: int = 150000
+    max_total_input_tokens: int = 200000  # GPT-5 input limit is 200k tokens
 ) -> List[Dict[str, Any]]:
     """
-    Manage total token budget for GPT-5 input
+    Build message list for GPT-5 input (NO TRUNCATION - includes all data)
     
     Priority order:
     1. System message (always included)
-    2. RAG context (truncated if needed to fit budget)
-    3. Recent chat history (truncated if needed)
+    2. RAG context (always included - no truncation)
+    3. Chat history (always included - no truncation)
     
     Args:
         system_message: System instructions
         rag_context_message: RAG context from knowledge base
         rag_ack_message: Assistant acknowledgment of context
         chat_history: Full chat history
-        max_total_input_tokens: Maximum total input tokens (default: 150k, leaves 50k buffer)
+        max_total_input_tokens: Maximum total input tokens (default: 200k for GPT-5)
         
     Returns:
-        Optimized message list within token budget
+        Complete message list with all data (no truncation)
     """
     # Start with required messages
     messages = [system_message]
-    current_tokens = count_message_tokens_estimate([system_message])
     
-    # Reserve tokens for chat history (at least 10k, cap at 50k, but not more than 1/4 of budget)
-    history_token_reserve = min(max(10000, max_total_input_tokens // 4), 50000)
-    
-    # Calculate available budget for RAG context
-    available_for_rag = max_total_input_tokens - current_tokens - history_token_reserve
-    
-    # Add RAG context (priority 2 - essential, but truncate if needed)
-    rag_tokens = 0
+    # Add RAG context if available (NO TRUNCATION)
     if rag_context_message and rag_ack_message:
-        original_rag_tokens = count_message_tokens_estimate([rag_context_message, rag_ack_message])
-        
-        # If RAG context exceeds available budget, truncate it
-        if original_rag_tokens > available_for_rag:
-            # Truncate the RAG context content
-            rag_content = rag_context_message.get("content", "")
-            # Reserve some tokens for the ack message and formatting
-            ack_tokens = count_message_tokens_estimate([rag_ack_message])
-            available_for_rag_content = max(available_for_rag - ack_tokens - 1000, 10000)  # At least 10k for content
-            
-            # Truncate from beginning (keep most recent/relevant content)
-            truncated_content = truncate_text_by_tokens(rag_content, available_for_rag_content, truncate_at_end=False)
-            rag_context_message = {**rag_context_message, "content": truncated_content}
-            
-            rag_tokens = count_message_tokens_estimate([rag_context_message, rag_ack_message])
-            print(f"  ⚠️  RAG Context truncated: {original_rag_tokens} → {rag_tokens} tokens")
-        else:
-            rag_tokens = original_rag_tokens
-        
-        current_tokens += rag_tokens
         messages.extend([rag_context_message, rag_ack_message])
     
-    # Calculate remaining budget for chat history
-    remaining_tokens = max_total_input_tokens - current_tokens
+    # Add full chat history (NO TRUNCATION)
+    # Filter out system messages from history (they're added separately)
+    filtered_history = [msg for msg in chat_history if msg.get("role") != "system"]
+    messages.extend(filtered_history)
     
-    # Reserve at least 10k tokens for history, cap at 50k
-    history_token_budget = min(max(remaining_tokens, 10000), 50000)
+    # Log exact token usage using tiktoken
+    total_tokens = count_message_tokens(messages)
+    system_tokens = count_message_tokens([system_message])
+    rag_tokens = 0
+    if rag_context_message and rag_ack_message:
+        rag_tokens = count_message_tokens([rag_context_message, rag_ack_message])
+    history_tokens = count_message_tokens(filtered_history) if filtered_history else 0
     
-    # Truncate chat history to fit budget
-    truncated_history = truncate_chat_history(
-        chat_history=chat_history,
-        max_messages=30,  # ~15 exchanges
-        max_tokens=history_token_budget
-    )
-    
-    messages.extend(truncated_history)
-    
-    # Log token usage for monitoring
-    total_tokens = count_message_tokens_estimate(messages)
-    print(f"\n💰 Token Budget:")
-    print(f"  System: ~{count_message_tokens_estimate([system_message])} tokens")
+    print(f"\n💰 Token Count (Exact - using tiktoken):")
+    print(f"  System: {system_tokens} tokens")
     if rag_context_message:
-        print(f"  RAG Context: ~{rag_tokens} tokens")
-    print(f"  Chat History ({len(truncated_history)} messages): ~{count_message_tokens_estimate(truncated_history)} tokens")
-    print(f"  Total Input: ~{total_tokens} tokens (Budget: {max_total_input_tokens})")
-    print(f"  Remaining Buffer: ~{max_total_input_tokens - total_tokens} tokens")
+        print(f"  RAG Context: {rag_tokens} tokens")
+    print(f"  Chat History ({len(filtered_history)} messages): {history_tokens} tokens")
+    print(f"  Total Input: {total_tokens} tokens (GPT-5 Limit: {max_total_input_tokens})")
+    print(f"  Remaining Buffer: {max_total_input_tokens - total_tokens} tokens")
+    
+    # Warn if over limit (but don't truncate)
+    if total_tokens > max_total_input_tokens:
+        print(f"  ⚠️  WARNING: Input tokens ({total_tokens}) exceed limit ({max_total_input_tokens})")
+        print(f"  ⚠️  Request may fail - consider reducing RAG top_k or chat history")
     
     return messages
 
@@ -465,5 +503,5 @@ def print_message_structure(messages: List[Dict[str, Any]], title: str = "MESSAG
         preview = build_message_preview(msg, max_length=80)
         print(f"  [{i}] {preview}")
     print(f"\nTotal messages: {len(messages)}")
-    print(f"Estimated tokens: ~{count_message_tokens_estimate(messages)}\n")
+    print(f"Exact tokens (tiktoken): {count_message_tokens(messages)}\n")
 
