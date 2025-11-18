@@ -14,7 +14,7 @@ export default function DiseasesList() {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const ADMIN_EMAIL = "admin@admin.com"; 
+  const ADMIN_EMAIL = "admin@test.com"; 
 
   useEffect(() => {
     const fetchDiseases = async () => {
