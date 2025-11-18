@@ -9,61 +9,136 @@ from vectorstore import get_embedding_service, get_pinecone_service
 
 def clean_filter_dict(filter_dict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """
-    Remove None values from filter dictionary before sending to Pinecone
+    Remove None values and normalize filter values for case-insensitive matching.
+    
+    Pinecone stores metadata with original case (e.g., "Southeast"), but filters
+    may come in lowercase (e.g., "southeast"). This function normalizes string
+    filter values to match common patterns in the data.
     
     Args:
         filter_dict: Dictionary with potentially None values
         
     Returns:
-        Cleaned dictionary with only non-None values, or None if empty
+        Cleaned dictionary with normalized values, or None if empty
     """
     if not filter_dict:
         return None
-    # Remove keys where value is None or empty
-    cleaned = {k: v for k, v in filter_dict.items() if v is not None}
+    
+    # Fields that should remain as-is (numbers, etc.)
+    cleaned = {}
+    for key, value in filter_dict.items():
+        if value is None:
+            continue
+        
+        # Keep keys as-is (lowercase: "year", "region", "state", etc.)
+        # Only normalize the VALUES (capitalize first letter of string values)
+        
+        # Normalize string values - capitalize first letter to match stored data format
+        if isinstance(value, str) and value.strip():
+            # Capitalize first letter of the value: "southeast" -> "Southeast", "f" -> "F"
+            normalized_value = value.strip()
+            if normalized_value:
+                normalized_value = normalized_value[0].upper() + normalized_value[1:]
+            cleaned[key] = normalized_value
+        else:
+            # For non-string values (numbers, etc.), keep as-is
+            cleaned[key] = value
+    
     return cleaned if cleaned else None
 
 
 def get_relevant_namespaces_for_current_profile() -> List[str]:
     """
     Return the list of Pinecone namespaces relevant to the currently selected
-    chat profile (disease). Namespaces are filtered by a normalized disease
-    prefix derived from the profile name.
+    chat profile (disease). Namespaces are matched by checking if key words from
+    the disease name appear in the namespace (simple substring matching).
+    
+    Examples:
+    - Disease: "Crohn's Disease" → matches "crohn_hospitalization", "crohn_outpatients"
+    - Disease: "Breast Cancer" → matches "breast_cancer_hospitalizations", "breast_cancer_treatment"
     """
     pinecone_service = get_pinecone_service()
     selected_profile = cl.user_session.get("chat_profile")
     disease_name = (selected_profile or "").strip()
-    normalized_prefix = disease_name.lower().replace(" ", "_") if disease_name else ""
 
     all_namespaces = pinecone_service.get_all_namespaces()
-    if normalized_prefix:
-        namespaces = [ns for ns in all_namespaces if ns.startswith(normalized_prefix)]
-    else:
-        namespaces = all_namespaces
-
-    return namespaces
+    
+    if not disease_name:
+        return all_namespaces
+    
+    # Extract key words from disease name (simple approach)
+    # Convert to lowercase and split into words
+    disease_normalized = disease_name.lower()
+    # Remove apostrophes and hyphens, replace with spaces
+    disease_normalized = disease_normalized.replace("'", " ").replace("-", " ").replace("_", " ")
+    # Split into words and filter out empty strings and very short words (< 2 chars)
+    disease_words = [word.strip() for word in disease_normalized.split() if len(word.strip()) >= 2]
+    
+    if not disease_words:
+        return all_namespaces
+    
+    # Simple matching: check if any disease word appears in the namespace
+    matched_namespaces = []
+    for ns in all_namespaces:
+        ns_lower = ns.lower()
+        
+        # Check if any disease word is in the namespace (simple substring check)
+        for word in disease_words:
+            if word in ns_lower:
+                matched_namespaces.append(ns)
+                break  # Found a match, no need to check other words
+    
+    return matched_namespaces if matched_namespaces else all_namespaces
 
 
 def namespaces_to_dataset_labels(namespaces: List[str], disease_name: str) -> List[str]:
     """
     Convert internal namespace strings to user-facing dataset labels.
     - Hides the term "namespace" from users
-    - Removes the disease prefix when present
+    - Removes the disease prefix when present (using simple substring matching)
     - Adds the EW prefix: "EW <Dataset Name> - (Disease Name)"
     """
     labels: List[str] = []
-    normalized_prefix = disease_name.lower().replace(" ", "_") if disease_name else ""
-    prefix_with_sep = f"{normalized_prefix}_" if normalized_prefix else ""
+    
+    # Extract key words from disease name for matching
+    disease_normalized = disease_name.lower() if disease_name else ""
+    disease_normalized = disease_normalized.replace("'", " ").replace("-", " ").replace("_", " ")
+    disease_words = [word.strip() for word in disease_normalized.split() if len(word.strip()) >= 2]
     
     # Format disease name for display
     disease_display = disease_name.strip() if disease_name else ""
 
     for ns in namespaces:
+        ns_lower = ns.lower()
         name_part = ns
-        if prefix_with_sep and ns.startswith(prefix_with_sep):
-            name_part = ns[len(prefix_with_sep):]
+        
+        # Try to remove disease words from the start of namespace
+        # Simple approach: remove words that match disease words from the beginning
+        remaining = ns_lower
+        removed_any = False
+        
+        for word in disease_words:
+            # Check if namespace starts with this word followed by underscore
+            if remaining.startswith(word + "_"):
+                remaining = remaining[len(word) + 1:]  # Remove word and underscore
+                removed_any = True
+            elif remaining == word:
+                # Namespace is just the disease word
+                remaining = ""
+                removed_any = True
+        
+        if removed_any and remaining:
+            # Use the remaining part
+            name_part = remaining
+        elif not removed_any:
+            # No disease prefix found, use full namespace
+            name_part = ns
+        
         # Humanize: underscores -> spaces, title case
         human = name_part.replace("_", " ").strip().title()
+        if not human:
+            human = ns.replace("_", " ").strip().title()
+        
         # Format: "EW Dataset Name - (Disease Name)"
         if disease_display:
             labels.append(f"EW {human} - ({disease_display})")
@@ -72,7 +147,7 @@ def namespaces_to_dataset_labels(namespaces: List[str], disease_name: str) -> Li
     return labels
 
 
-def perform_rag_query(query_text: str, top_k: int = 1000, filter_dict: Optional[Dict[str, Any]] = None, target_namespaces: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+def perform_rag_query(query_text: str, top_k: int = 1500, filter_dict: Optional[Dict[str, Any]] = None, target_namespaces: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """
     Perform RAG query using Pinecone vector store across specified or all available namespaces
     
