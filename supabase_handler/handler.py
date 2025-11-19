@@ -58,70 +58,97 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             loading_msg.content = "📖 Retrieving text context..."
             await loading_msg.update()
 
+            # Retrieve text from vector search
             results = await execute_semantic_search(
                 query, 
-                top_k=30,
+                top_k=50,
                 return_text=True,
                 text_column="text_representation"
             )
 
-            # If no text was found, fall back
+            # If nothing found — fallback
+            from anthropic import Anthropic, HUMAN_PROMPT, AI_PROMPT
+            import os
+
+            claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+            SYSTEM_PROMPT = """
+                You are a highly knowledgeable medical data assistant specializing in Crohn's disease hospitalization data. 
+
+                - You have access to structured data tables and text records containing insights about hospitalizations, procedures, patients, and outcomes. 
+                - You summarize large datasets clearly, highlight key trends, statistics, and relevant insights.
+                - When the user query references specific numbers, aggregations, or filters, always mention that if relevant data is available. 
+                - When the query is conceptual, provide a clear, concise explanation using context from the provided text.
+                - Always maintain a professional, factual, and helpful tone. 
+                - If no relevant context is available, admit it politely and offer helpful guidance or suggestions.
+
+                Instructions for generating responses:
+                - Base your answers only on the given context. Do not hallucinate data.
+                - Keep answers structured and easy to read (use bullets, summaries, or tables if needed).
+                - Avoid repeating content unnecessarily.
+                """
+            # Step 1: Get semantic text from DB
+            results = await execute_semantic_search(
+                query, 
+                top_k=50,  # high number to fetch all relevant records
+                return_text=True,
+                text_column="text_representation"
+            )
+
+            # Step 2: If no text was found, fallback to a generic explanation
             if not results:
                 loading_msg.content = "💭 No text found, generating helpful explanation..."
                 await loading_msg.update()
 
-                system_prompt = "You are a helpful assistant..."
-                messages = [
-                    build_system_message(system_prompt),
-                    build_user_message(f"User query: {query}\n\nNo text context was found.")
-                ]
+                user_prompt = f"""
+                You are a helpful assistant.
+                User query: {query}
+                No text context was found.
+                """
 
-                openai_service = get_openai_service()
                 msg = cl.Message(content="")
 
-                stream = await openai_service.stream_chat_completion(
-                    messages=messages,
-                    model="gpt-4o-mini",
-                    temperature=0.1
-                )
+                # Stream response from Claude
+                with claude_client.messages.stream(
+                    max_tokens=2000,
+                    temperature=0.2,
+                    messages=[{"role": "user", "content": user_prompt}],
+                    model="claude-sonnet-4-5",) as stream:
 
-                async for part in stream:
-                    if token := part.choices[0].delta.content or "":
-                        await msg.stream_token(token)
+                    for text in stream.text_stream:
+                        print(text, end="", flush=True)
 
                 await msg.update()
+                await loading_msg.remove()
                 return
 
-            # 🧠 NEW: Generate AI-written answer using the text context
-            print("🧠 Step 3: Generating LLM summary...")
+            # Step 3: Generate AI-written answer using the text context
             loading_msg.content = "🧠 Summarizing context..."
             await loading_msg.update()
 
             context = "\n\n".join([r["text"] for r in results])
 
-            system_prompt = """
-        You are a medical data assistant. Use the provided text context
-        to summarize insights, answer questions, and provide explanations.
-        """
+            user_prompt = f"""
+            You are a medical data assistant. Use the provided text context
+            to summarize insights, answer questions, and provide explanations.
 
-            messages = [
-                build_system_message(system_prompt),
-                build_user_message(f"User query: {query}\n\nContext:\n{context}")
-            ]
+            User query: {query}
 
-            openai_service = get_openai_service()
+            Context:
+            {context}
+            """
+
             msg = cl.Message(content="")
 
-            stream = await openai_service.stream_chat_completion(
-                messages=messages,
-                model="gpt-4o-mini",
-                temperature=0.2,
-                max_completion_tokens=800
-            )
+            # Stream response from Claude with context
+            with claude_client.messages.stream(
+                    max_tokens=2000,
+                    temperature=0.2,
+                    messages=[{"role": "user", "content": user_prompt}],
+                    model="claude-sonnet-4-5",) as stream:
 
-            async for part in stream:
-                if token := part.choices[0].delta.content or "":
-                    await msg.stream_token(token)
+                    for text in stream.text_stream:
+                        print(text, end="", flush=True)
+
 
             await msg.update()
             await loading_msg.remove()

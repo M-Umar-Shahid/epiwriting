@@ -16,8 +16,11 @@ class Settings(BaseSettings):
     
     # OpenAI Configuration
     OPENAI_API_KEY: Optional[str] = None
+    ANTHROPIC_API_KEY: Optional[str] = None
+
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"  # Faster, cheaper, higher rate limits (10k RPM)
     OPENAI_EMBEDDING_DIMENSION: int = 256
+
     
     # Supabase Configuration
     SUPABASE_URL: Optional[str] = None
