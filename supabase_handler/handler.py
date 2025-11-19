@@ -43,13 +43,90 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             await loading_msg.update()
             results = await execute_sql_query(query)
             print(f"✅ SQL query executed. Results: {len(results)} records")
-        else:
+        elif query_type == "semantic_records":
             print("🔎 Step 2: Executing semantic search...")
             loading_msg.content = "🔎 Performing semantic search..."
             await loading_msg.update()
-            results = await execute_semantic_search(query, top_k=100)
+            results = await execute_semantic_search(
+                query, 
+                top_k=100,
+                return_text=False
+            )
             print(f"✅ Semantic search executed. Results: {len(results)} records")
-        
+        elif query_type == "semantic_text":
+            print("🧠 Step 2: Executing semantic TEXT search...")
+            loading_msg.content = "📖 Retrieving text context..."
+            await loading_msg.update()
+
+            results = await execute_semantic_search(
+                query, 
+                top_k=30,
+                return_text=True,
+                text_column="text_representation"
+            )
+
+            # If no text was found, fall back
+            if not results:
+                loading_msg.content = "💭 No text found, generating helpful explanation..."
+                await loading_msg.update()
+
+                system_prompt = "You are a helpful assistant..."
+                messages = [
+                    build_system_message(system_prompt),
+                    build_user_message(f"User query: {query}\n\nNo text context was found.")
+                ]
+
+                openai_service = get_openai_service()
+                msg = cl.Message(content="")
+
+                stream = await openai_service.stream_chat_completion(
+                    messages=messages,
+                    model="gpt-4o-mini",
+                    temperature=0.1
+                )
+
+                async for part in stream:
+                    if token := part.choices[0].delta.content or "":
+                        await msg.stream_token(token)
+
+                await msg.update()
+                return
+
+            # 🧠 NEW: Generate AI-written answer using the text context
+            print("🧠 Step 3: Generating LLM summary...")
+            loading_msg.content = "🧠 Summarizing context..."
+            await loading_msg.update()
+
+            context = "\n\n".join([r["text"] for r in results])
+
+            system_prompt = """
+        You are a medical data assistant. Use the provided text context
+        to summarize insights, answer questions, and provide explanations.
+        """
+
+            messages = [
+                build_system_message(system_prompt),
+                build_user_message(f"User query: {query}\n\nContext:\n{context}")
+            ]
+
+            openai_service = get_openai_service()
+            msg = cl.Message(content="")
+
+            stream = await openai_service.stream_chat_completion(
+                messages=messages,
+                model="gpt-4o-mini",
+                temperature=0.2,
+                max_completion_tokens=800
+            )
+
+            async for part in stream:
+                if token := part.choices[0].delta.content or "":
+                    await msg.stream_token(token)
+
+            await msg.update()
+            await loading_msg.remove()
+            return
+
         # Step 3: Format results for LLM
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
         if not results:

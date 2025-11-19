@@ -43,23 +43,23 @@ The database has a table 'crohns_hospitalizations' with columns:
 - avg_hosp_amount, avg_icu_amount, deaths, readmissions
 - procedure_embedding (vector for semantic search)
 
-Use SQL query when:
-- Query asks for specific numbers, counts, aggregations
-- Query filters by specific states, regions, years, months
-- Query asks "how many", "what are the numbers", "show me data for X"
-- Example: "What are the hospitalization numbers in São Paulo and Rio de Janeiro for the last 4 years?"
+Use "sql" when:
+- The user wants exact numbers, statistics, filtering, or data ranges.
+- The query references state names, years, months, or wants raw records.
 
-Use semantic search when:
-- Query asks for case studies, variations, patterns, insights
-- Query asks about concepts, themes, or exploratory questions
-- Query asks "provide case study", "show me details about", "explain variations"
-- Example: "provide case study details for Regional variation in outpatient procedure burden"
+Use "semantic_records" when:
+- The user wants *similar procedures*, *related cases*, *semantic matches*, but still expects full database rows.
 
-Return ONLY a JSON object with this structure:
+Use "semantic_text" when:
+- The user wants: explanations, case studies, summaries, conceptual details, comparisons, insights.
+- The LLM must read text content from the DB to generate an answer.
+
+Return ONLY JSON like:
 {{
-    "query_type": "sql" or "semantic",
-    "reasoning": "brief explanation"
-}}"""
+  "query_type": "sql" | "semantic_records" | "semantic_text",
+  "reasoning": "brief explanation"
+}}
+"""
 
     try:
         messages = [
@@ -91,7 +91,7 @@ Return ONLY a JSON object with this structure:
         result = json.loads(response.choices[0].message.content)
         query_type = result.get("query_type", "sql").lower()
         
-        if query_type not in ["sql", "semantic"]:
+        if query_type not in ["sql", "semantic_records", "semantic_text"]:
             print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
             print("-"*80 + "\n")
             return "sql"
