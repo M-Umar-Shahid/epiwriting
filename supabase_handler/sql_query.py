@@ -4,8 +4,31 @@ SQL query handler for structured queries
 
 from supabase_handler.service import SupabaseService
 from services.openai import get_openai_service
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Union
 import json
+
+
+def ensure_lowercase(value: Union[str, List[str], None]) -> Union[str, List[str], None]:
+    """
+    Ensure state values are lowercase to match database storage.
+    This is a simple normalization function - all filtering logic is handled by GPT.
+    
+    Args:
+        value: State value(s) as string or list of strings
+        
+    Returns:
+        Lowercase value(s) or None
+    """
+    if value is None:
+        return None
+    
+    if isinstance(value, list):
+        return [v.lower().strip() if isinstance(v, str) else v for v in value]
+    
+    if isinstance(value, str):
+        return value.lower().strip()
+    
+    return value
 
 
 async def execute_sql_query(query_text: str) -> List[Dict[str, Any]]:
@@ -18,18 +41,8 @@ async def execute_sql_query(query_text: str) -> List[Dict[str, Any]]:
     Returns:
         List of records from the database
     """
-    print("\n" + "-"*80)
-    print("📊 SQL QUERY HANDLER - START")
-    print("-"*80)
-    print(f"  Query: {query_text}")
-    
-    print("  Getting Supabase client...")
     client = SupabaseService.get_client()
-    print("✅ Supabase client obtained")
-    
-    print("  Getting OpenAI service...")
     openai_service = get_openai_service()
-    print("✅ OpenAI service obtained")
     
     # Use GPT to generate Supabase query filters
     schema = """Table: crohns_hospitalizations
@@ -48,37 +61,96 @@ Columns:
 - deaths (FLOAT)
 - readmissions (INT)"""
     
+    brazilian_states_mapping = """BRAZILIAN STATE MAPPINGS (use lowercase 2-letter abbreviations):
+- São Paulo / Sao Paulo → "sp"
+- Rio de Janeiro → "rj"
+- Minas Gerais → "mg"
+- Espírito Santo / Espirito Santo → "es"
+- Bahia → "ba"
+- Pernambuco → "pe"
+- Ceará / Ceara → "ce"
+- Pará / Para → "pa"
+- Santa Catarina → "sc"
+- Goiás / Goias → "go"
+- Paraná / Parana → "pr"
+- Maranhão / Maranhao → "ma"
+- Paraíba / Paraiba → "pb"
+- Amazonas → "am"
+- Distrito Federal → "df"
+- Rio Grande do Sul → "rs"
+- Rio Grande do Norte → "rn"
+- Mato Grosso → "mt"
+- Alagoas → "al"
+- Piauí / Piaui → "pi"
+- Sergipe → "se"
+- Roraima → "rr"
+- Tocantins → "to"
+- Acre → "ac"
+- Amapá / Amapa → "ap"
+- Mato Grosso do Sul → "ms"
+"""
+    
     prompt = f"""Convert the user query into Supabase query filters.
 
 {schema}
+
+{brazilian_states_mapping}
 
 User query: "{query_text}"
 
 Return a JSON object with filters to apply:
 {{
-    "state": "state name or null",
+    "state": "state abbreviation(s) in LOWERCASE or null",
     "region": "region name or null",
     "year": {{"gte": min_year, "lte": max_year}} or null,
     "month": "month name or null",
     "limit": number of results or null (if null, will fetch all records)
 }}
 
-IMPORTANT: Only set "limit" if the user explicitly asks for a specific number of results. 
-Otherwise, set "limit" to null to fetch all matching records.
+CRITICAL RULES:
+1. STATE FILTERING:
+   - ALL state values in the database are stored in LOWERCASE (e.g., "sp", "rj", "mg")
+   - You MUST convert any state names or abbreviations to lowercase 2-letter abbreviations
+   - Use the Brazilian state mappings above to convert full names to abbreviations
+   - If user mentions "SP", "RJ", etc., convert to "sp", "rj"
+   - For multiple states, return an array: ["sp", "rj"]
+   - If no state is mentioned, set "state" to null
+
+2. YEAR FILTERING:
+   - Extract year ranges from phrases like "last 4 years", "past 3 years", "2020-2023", etc.
+   - Use {{"gte": min_year, "lte": max_year}} for ranges
+   - Use a single integer for a specific year
+   - If no year is mentioned, set "year" to null
+
+3. REGION AND MONTH:
+   - Extract region names if mentioned
+   - Extract month names if mentioned
+   - If not mentioned, set to null
+
+4. LIMIT:
+   - Only set "limit" if the user explicitly asks for a specific number of results
+   - Otherwise, set "limit" to null to fetch all matching records
 
 Examples:
 - "What are the hospitalization numbers in São Paulo and Rio de Janeiro for the last 4 years?"
-  -> {{"state": null, "year": {{"gte": 2020}}, "limit": null}}
-  Note: For multiple states, we'll handle in code
+  -> {{"state": ["sp", "rj"], "year": {{"gte": 2020, "lte": 2023}}, "limit": null}}
+
+- "Hospitalisation records from sao Paulo and rio de janeiro in past 4 years"
+  -> {{"state": ["sp", "rj"], "year": {{"gte": 2020, "lte": 2023}}, "limit": null}}
+
+- "What are the hospitalization numbers in SP and RJ for the last 4 years"
+  -> {{"state": ["sp", "rj"], "year": {{"gte": 2020, "lte": 2023}}, "limit": null}}
 
 - "Show me data for São Paulo in 2023"
-  -> {{"state": "São Paulo", "year": {{"gte": 2023, "lte": 2023}}, "limit": null}}
+  -> {{"state": "sp", "year": {{"gte": 2023, "lte": 2023}}, "limit": null}}
 
 - "Show me the first 10 records"
-  -> {{"limit": 10}}"""
+  -> {{"limit": 10}}
+
+- "All records from Minas Gerais"
+  -> {{"state": "mg", "limit": null}}"""
 
     try:
-        print("  Calling GPT to generate query filters...")
         messages = [
             {"role": "system", "content": "You are a query analyzer. Return only valid JSON."},
             {"role": "user", "content": prompt}
@@ -92,10 +164,8 @@ Examples:
         )
         
         filters = json.loads(response.choices[0].message.content)
-        print(f"✅ GPT filters generated: {filters}")
         
         # Build query using Supabase query builder
-        print("  Building Supabase query...")
         query = client.table("crohns_hospitalizations").select("*")
         
         # Track query parameters for printing
@@ -105,19 +175,18 @@ Examples:
             "filters": []
         }
         
-        # Apply filters
-        print("  Applying filters...")
+        # Apply filters from GPT response
+        # All filtering logic is handled by GPT - we just apply what it returns
+        
         if filters.get("state"):
-            # Handle multiple states (comma-separated or array)
-            state_value = filters["state"]
+            # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+            state_value = ensure_lowercase(filters["state"])
+            
+            # Handle multiple states (array)
             if isinstance(state_value, list):
                 query = query.in_("state", state_value)
                 query_params["filters"].append(f"state IN {state_value}")
-            elif "," in state_value:
-                states = [s.strip() for s in state_value.split(",")]
-                query = query.in_("state", states)
-                query_params["filters"].append(f"state IN {states}")
-            else:
+            elif state_value:
                 query = query.eq("state", state_value)
                 query_params["filters"].append(f"state = '{state_value}'")
         
@@ -141,36 +210,6 @@ Examples:
         if filters.get("month"):
             query = query.eq("month", filters["month"])
             query_params["filters"].append(f"month = '{filters['month']}'")
-        
-        # Handle "last N years" pattern from query text
-        # Only apply if year filter wasn't already set by GPT
-        query_lower = query_text.lower()
-        year_filter_already_applied = filters.get("year") is not None
-        if "last" in query_lower and "year" in query_lower and not year_filter_already_applied:
-            import re
-            match = re.search(r"last\s+(\d+)\s+years?", query_lower)
-            if match:
-                years_back = int(match.group(1))
-                from datetime import datetime
-                current_year = datetime.now().year
-                min_year = current_year - years_back
-                query = query.gte("year", min_year)
-                query_params["filters"].append(f"year >= {min_year} (last {years_back} years)")
-                print(f"  Applied 'last {years_back} years' filter: year >= {min_year}")
-        
-        # Handle multiple states mentioned in query
-        if "são paulo" in query_lower or "sao paulo" in query_lower:
-            if "rio" in query_lower or "janeiro" in query_lower:
-                # Both states mentioned
-                states_list = ["São Paulo", "Rio de Janeiro"]
-                query = query.in_("state", states_list)
-                query_params["filters"].append(f"state IN {states_list}")
-            else:
-                query = query.eq("state", "São Paulo")
-                query_params["filters"].append("state = 'São Paulo'")
-        elif "rio de janeiro" in query_lower or ("rio" in query_lower and "janeiro" in query_lower):
-            query = query.eq("state", "Rio de Janeiro")
-            query_params["filters"].append("state = 'Rio de Janeiro'")
         
         # Print the query being executed
         print("\n" + "="*80)
@@ -207,7 +246,6 @@ Examples:
         print("="*80 + "\n")
         
         # Execute query with pagination if needed
-        print("  Executing query on Supabase...")
         if use_pagination:
             # Supabase PostgREST has a default max limit of 1000 records per request
             # We need to paginate to get all records
@@ -215,20 +253,18 @@ Examples:
             results = []
             offset = 0
             
-            print(f"  Using pagination (batch size: {BATCH_SIZE})...")
             while True:
                 # Build query for this batch
                 batch_query = client.table("crohns_hospitalizations").select("*")
                 
-                # Reapply all filters
+                # Reapply all filters from GPT response
                 if filters.get("state"):
-                    state_value = filters["state"]
+                    # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+                    state_value = ensure_lowercase(filters["state"])
+                    
                     if isinstance(state_value, list):
                         batch_query = batch_query.in_("state", state_value)
-                    elif "," in state_value:
-                        states = [s.strip() for s in state_value.split(",")]
-                        batch_query = batch_query.in_("state", states)
-                    else:
+                    elif state_value:
                         batch_query = batch_query.eq("state", state_value)
                 
                 if filters.get("region"):
@@ -247,29 +283,6 @@ Examples:
                 if filters.get("month"):
                     batch_query = batch_query.eq("month", filters["month"])
                 
-                # Handle "last N years" pattern
-                query_lower = query_text.lower()
-                year_filter_already_applied = filters.get("year") is not None
-                if "last" in query_lower and "year" in query_lower and not year_filter_already_applied:
-                    import re
-                    match = re.search(r"last\s+(\d+)\s+years?", query_lower)
-                    if match:
-                        years_back = int(match.group(1))
-                        from datetime import datetime
-                        current_year = datetime.now().year
-                        min_year = current_year - years_back
-                        batch_query = batch_query.gte("year", min_year)
-                
-                # Handle multiple states mentioned in query
-                if "são paulo" in query_lower or "sao paulo" in query_lower:
-                    if "rio" in query_lower or "janeiro" in query_lower:
-                        states_list = ["São Paulo", "Rio de Janeiro"]
-                        batch_query = batch_query.in_("state", states_list)
-                    else:
-                        batch_query = batch_query.eq("state", "São Paulo")
-                elif "rio de janeiro" in query_lower or ("rio" in query_lower and "janeiro" in query_lower):
-                    batch_query = batch_query.eq("state", "Rio de Janeiro")
-                
                 # Apply pagination
                 batch_query = batch_query.range(offset, offset + BATCH_SIZE - 1)
                 
@@ -282,7 +295,6 @@ Examples:
                     break
                 
                 results.extend(batch_results)
-                print(f"    Batch {offset // BATCH_SIZE + 1}: Retrieved {len(batch_results)} records (total so far: {len(results)})")
                 
                 # If we got fewer records than the batch size, we've reached the end
                 if len(batch_results) < BATCH_SIZE:
@@ -295,30 +307,15 @@ Examples:
                 
                 offset += BATCH_SIZE
             
-            print(f"✅ Pagination complete. Retrieved {len(results)} records in total")
         else:
             # Single query execution (limit <= 1000)
             response = query.execute()
             results = response.data if response.data else []
-            print(f"✅ Query executed. Retrieved {len(results)} records")
         
-        # Print sample of results
-        if results:
-            print(f"\n📊 Sample of first record:")
-            first_record = results[0]
-            for key, value in list(first_record.items())[:5]:  # Show first 5 fields
-                if key != "procedure_embedding":  # Skip embedding vector
-                    print(f"    {key}: {value}")
-            if len(first_record) > 5:
-                print(f"    ... and {len(first_record) - 5} more fields")
-        
-        print("-"*80 + "\n")
         return results
         
     except Exception as e:
-        print(f"❌ Error executing SQL query: {e}")
         import traceback
         traceback.print_exc()
-        print("-"*80 + "\n")
         return []
 
