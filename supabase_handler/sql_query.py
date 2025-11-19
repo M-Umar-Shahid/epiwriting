@@ -8,6 +8,112 @@ from typing import List, Dict, Any, Union
 import json
 
 
+def compute_aggregations(results: List[Dict[str, Any]], aggregations: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Compute SQL-style aggregations on fetched records.
+    
+    Args:
+        results: List of database records
+        aggregations: Aggregation configuration from GPT
+        
+    Returns:
+        List of aggregated results (one row per group)
+    """
+    if not results:
+        return []
+    
+    import pandas as pd
+    import numpy as np
+    
+    df = pd.DataFrame(results)
+    
+    group_by = aggregations.get("group_by", [])
+    metrics = aggregations.get("metrics", [])
+    
+    # If no metrics specified, return empty
+    if not metrics:
+        return []
+    
+    # If no group_by, aggregate all records into one row
+    if not group_by:
+        agg_result = {}
+        for metric in metrics:
+            field = metric.get("field")
+            func = metric.get("function", "sum").lower()
+            
+            # Handle record count specially
+            if field == "id" or field == "record" or (field is None and func == "count"):
+                agg_result["record_count"] = len(results)
+                continue
+            
+            if field not in df.columns:
+                continue
+            
+            values = df[field].dropna()
+            if len(values) == 0:
+                continue
+            
+            # Compute aggregation
+            if func == "sum":
+                agg_result[f"{field}_sum"] = float(values.sum())
+            elif func == "avg" or func == "average":
+                agg_result[f"{field}_avg"] = float(values.mean())
+            elif func == "count":
+                agg_result[f"{field}_count"] = int(len(values))
+            elif func == "min":
+                agg_result[f"{field}_min"] = float(values.min())
+            elif func == "max":
+                agg_result[f"{field}_max"] = float(values.max())
+        
+        # Add record count if not already included
+        if "record_count" not in agg_result and not any(m.get("field") in ["id", "record"] or (m.get("field") is None and m.get("function") == "count") for m in metrics):
+            agg_result["record_count"] = len(results)
+        
+        return [agg_result]
+    
+    # Group by specified fields
+    grouped = df.groupby(group_by)
+    agg_results = []
+    
+    for group_key, group_df in grouped:
+        # Handle single vs multiple group_by fields
+        if isinstance(group_key, tuple):
+            group_dict = dict(zip(group_by, group_key))
+        else:
+            group_dict = {group_by[0]: group_key}
+        
+        # Compute metrics for this group
+        for metric in metrics:
+            field = metric.get("field")
+            func = metric.get("function", "sum").lower()
+            
+            if field not in group_df.columns:
+                continue
+            
+            values = group_df[field].dropna()
+            if len(values) == 0:
+                continue
+            
+            # Compute aggregation
+            if func == "sum":
+                group_dict[f"{field}_sum"] = float(values.sum())
+            elif func == "avg" or func == "average":
+                group_dict[f"{field}_avg"] = float(values.mean())
+            elif func == "count":
+                group_dict[f"{field}_count"] = int(len(values))
+            elif func == "min":
+                group_dict[f"{field}_min"] = float(values.min())
+            elif func == "max":
+                group_dict[f"{field}_max"] = float(values.max())
+        
+        # Add record count for this group
+        group_dict["record_count"] = len(group_df)
+        
+        agg_results.append(group_dict)
+    
+    return agg_results
+
+
 def ensure_lowercase(value: Union[str, List[str], None]) -> Union[str, List[str], None]:
     """
     Ensure state values are lowercase to match database storage.
@@ -90,7 +196,7 @@ Columns:
 - Mato Grosso do Sul → "ms"
 """
     
-    prompt = f"""Convert the user query into Supabase query filters.
+    prompt = f"""Convert the user query into Supabase query filters and aggregation instructions.
 
 {schema}
 
@@ -98,14 +204,34 @@ Columns:
 
 User query: "{query_text}"
 
-Return a JSON object with filters to apply:
+Return a JSON object with filters and aggregation instructions:
 {{
     "state": "state abbreviation(s) in LOWERCASE or null",
     "region": "region name or null",
     "year": {{"gte": min_year, "lte": max_year}} or null,
     "month": "month name or null",
-    "limit": number of results or null (if null, will fetch all records)
+    "limit": number of results or null (if null, will fetch all records),
+    "aggregations": {{
+        "needed": true/false,
+        "group_by": ["field1", "field2"] or null,
+        "metrics": [
+            {{"field": "hospitalizations", "function": "sum"}},
+            {{"field": "hospitalizations", "function": "avg"}},
+            {{"field": "patients", "function": "count"}}
+        ] or null
+    }}
 }}
+
+AGGREGATION RULES:
+- If user asks for "count", "total", "sum", "average", "avg", "number of", "how many", set "aggregations.needed" to true
+- "group_by": List of fields to group by (e.g., ["state"], ["year"], ["state", "year"])
+- "metrics": Array of metric objects with:
+  - "field": column name (hospitalizations, patients, deaths, readmissions, avg_age, avg_stay, etc.)
+  - "function": "sum", "avg", "count", "min", "max"
+- If user asks for "record count" or "number of records", use count aggregation
+- If user asks for "total hospitalizations" or "sum of hospitalizations", use sum on hospitalizations
+- If user asks for "average hospitalization", use avg on hospitalizations
+- If no aggregations needed, set "aggregations.needed" to false
 
 CRITICAL RULES:
 1. STATE FILTERING:
@@ -148,7 +274,25 @@ Examples:
   -> {{"limit": 10}}
 
 - "All records from Minas Gerais"
-  -> {{"state": "mg", "limit": null}}"""
+  -> {{"state": "mg", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "record count"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "id", "function": "count"}}]}}}}
+
+- "average hospitalization"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "avg"}}]}}}}
+
+- "number of hospitalizations"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "sum"}}]}}}}
+
+- "total patients and deaths"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "patients", "function": "sum"}}, {{"field": "deaths", "function": "sum"}}]}}}}
+
+- "average hospitalization by state"
+  -> {{"aggregations": {{"needed": true, "group_by": ["state"], "metrics": [{{"field": "hospitalizations", "function": "avg"}}]}}}}
+
+- "total hospitalizations and deaths in São Paulo"
+  -> {{"state": "sp", "aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "sum"}}, {{"field": "deaths", "function": "sum"}}]}}}}"""
 
     try:
         messages = [
@@ -210,6 +354,15 @@ Examples:
         if filters.get("month"):
             query = query.eq("month", filters["month"])
             query_params["filters"].append(f"month = '{filters['month']}'")
+        
+        # Check if aggregations are needed
+        aggregations = filters.get("aggregations", {})
+        needs_aggregation = aggregations.get("needed", False)
+        
+        # If aggregations are needed, we'll compute them after fetching records
+        if needs_aggregation:
+            query_params["aggregations"] = aggregations
+            print(f"  Aggregations: {aggregations}")
         
         # Print the query being executed
         print("\n" + "="*80)
@@ -311,6 +464,16 @@ Examples:
             # Single query execution (limit <= 1000)
             response = query.execute()
             results = response.data if response.data else []
+        
+        # If aggregations are needed, compute them
+        if needs_aggregation:
+            print("\n📊 Computing aggregations...")
+            aggregate_results = compute_aggregations(results, aggregations)
+            print(f"✅ Aggregations computed. Returning {len(aggregate_results)} aggregate rows")
+            # Mark as aggregate results
+            for result in aggregate_results:
+                result["_is_aggregate"] = True
+            return aggregate_results
         
         return results
         

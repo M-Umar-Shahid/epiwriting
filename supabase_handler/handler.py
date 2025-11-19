@@ -36,6 +36,9 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         query_type = await analyze_query_type(query)
         print(f"✅ Query type determined: {query_type}")
         
+        # Track if we generated a narrative (for hybrid queries)
+        narrative_generated = False
+        
         # Step 2: Execute appropriate query
         if query_type == "sql":
             print("📊 Step 2: Executing SQL query...")
@@ -43,6 +46,58 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             await loading_msg.update()
             results = await execute_sql_query(query)
             print(f"✅ SQL query executed. Results: {len(results)} records")
+            
+            # Check if results are aggregate results
+            is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
+            
+            # Step 2.5: Generate hybrid response (summary + narrative) if we have results
+            if results:
+                if is_aggregate:
+                    # Handle aggregate results - send to GPT with query
+                    print("📊 Step 2.5: Processing aggregate results...")
+                    loading_msg.content = "🧠 Analyzing aggregate results..."
+                    await loading_msg.update()
+                    
+                    # Format aggregate results for GPT
+                    aggregate_text = format_aggregate_results(results)
+                    
+                    # Generate narrative from aggregate results
+                    narrative = await generate_aggregate_narrative(
+                        query=query,
+                        aggregate_results=aggregate_text
+                    )
+                    
+                    # Display narrative first
+                    if narrative:
+                        await cl.Message(content=narrative).send()
+                        narrative_generated = True
+                        print("✅ Aggregate narrative generated and displayed")
+                else:
+                    # Regular results - extract insights and generate narrative
+                    print("🧠 Step 2.5: Generating hybrid response (summary + narrative)...")
+                    loading_msg.content = "🧠 Analyzing data and generating insights..."
+                    await loading_msg.update()
+                    
+                    # Extract insights from records
+                    insights = extract_insights_from_records(results)
+                    
+                    # Get top K records for context (limit to avoid token overflow)
+                    TOP_K_FOR_LLM = 1000
+                    top_records = results[:TOP_K_FOR_LLM]
+                    
+                    # Generate narrative response using GPT
+                    narrative = await generate_hybrid_narrative(
+                        query=query,
+                        insights=insights,
+                        top_records=top_records,
+                        total_records=len(results)
+                    )
+                    
+                    # Display narrative first
+                    if narrative:
+                        await cl.Message(content=narrative).send()
+                        narrative_generated = True
+                        print("✅ Narrative response generated and displayed")
         elif query_type == "semantic_records":
             print("🔎 Step 2: Executing semantic search...")
             loading_msg.content = "🔎 Performing semantic search..."
@@ -60,7 +115,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
 
             results = await execute_semantic_search(
                 query, 
-                top_k=30,
+                top_k=1000,
                 return_text=True,
                 text_column="text_representation"
             )
@@ -168,8 +223,8 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         if results:
             try:
                 import pandas as pd
-                # Remove procedure_embedding, text_representation, and created_at from display
-                columns_to_exclude = {"procedure_embedding", "text_representation", "created_at"}
+                # Remove procedure_embedding, text_representation, created_at, and internal flags from display
+                columns_to_exclude = {"procedure_embedding", "text_representation", "created_at", "_is_aggregate"}
                 display_results = []
                 for record in results:
                     display_record = {k: v for k, v in record.items() if k not in columns_to_exclude}
@@ -193,7 +248,11 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
                     
                     # Try sending message - EXACT pattern from working example
                     # This is the EXACT code that works in the user's example
-                    msg_content = f"**📊 Hospitalization Data ({len(results)} total records):**"
+                    # Check if we already showed a narrative (for hybrid queries)
+                    if narrative_generated:
+                        msg_content = f"**📊 Detailed Data Table ({len(results)} total records):**\n\n*Below is the complete dataset referenced in the analysis above.*"
+                    else:
+                        msg_content = f"**📊 Hospitalization Data ({len(results)} total records):**"
                     
                     # EXACT pattern: elements = [cl.Dataframe(...)] then await cl.Message(..., elements=elements).send()
                     dataframe_msg = cl.Message(
@@ -274,6 +333,268 @@ def format_results(results: List[Dict[str, Any]]) -> str:
         return summary
     else:
         return format_record_list(results)
+
+
+def extract_insights_from_records(results: List[Dict[str, Any]]) -> str:
+    """
+    Extract key insights and statistics from records for LLM context.
+    Computes totals and averages for ALL numeric fields.
+    
+    Args:
+        results: List of database records
+        
+    Returns:
+        Formatted insights string
+    """
+    if not results:
+        return "No records to analyze."
+    
+    import pandas as pd
+    import numpy as np
+    
+    # Convert to DataFrame for easier analysis
+    df = pd.DataFrame(results)
+    
+    insights = []
+    insights.append(f"**Data Summary:**")
+    insights.append(f"- **Record Count:** {len(results):,}")
+    
+    # Year range if available
+    if "year" in df.columns:
+        years = df["year"].dropna()
+        if len(years) > 0:
+            insights.append(f"- Year range: {int(years.min())} - {int(years.max())}")
+    
+    # State distribution if available
+    if "state" in df.columns:
+        states = df["state"].dropna().unique()
+        if len(states) > 0:
+            insights.append(f"- States covered: {', '.join(states[:5])}{'...' if len(states) > 5 else ''}")
+    
+    # Find ALL numeric columns (exclude id, embeddings, etc.)
+    excluded_cols = {"id", "procedure_embedding", "text_representation", "created_at", "similarity"}
+    numeric_cols = []
+    for col in df.columns:
+        if col not in excluded_cols:
+            if df[col].dtype in [np.int64, np.float64, np.int32, np.float32]:
+                numeric_cols.append(col)
+            elif df[col].dtype == 'object':
+                # Try to convert to numeric
+                try:
+                    pd.to_numeric(df[col], errors='raise')
+                    numeric_cols.append(col)
+                except:
+                    pass
+    
+    # Compute aggregations for all numeric fields
+    insights.append(f"\n**Aggregations (All Numeric Fields):**")
+    
+    for col in sorted(numeric_cols):
+        values = df[col].dropna()
+        if len(values) > 0:
+            col_name = col.replace('_', ' ').title()
+            
+            # For count fields (hospitalizations, patients, deaths, readmissions), show both total and average
+            if col in ["hospitalizations", "patients", "deaths", "readmissions"]:
+                total = int(values.sum())
+                avg = float(values.mean())
+                min_val = int(values.min())
+                max_val = int(values.max())
+                insights.append(f"- **{col_name}:**")
+                insights.append(f"  - Total/Sum: {total:,}")
+                insights.append(f"  - Average: {avg:,.1f}")
+                insights.append(f"  - Range: {min_val:,} - {max_val:,}")
+            # For average fields (avg_age, avg_stay, etc.), show average of averages
+            elif col.startswith("avg_"):
+                avg = float(values.mean())
+                min_val = float(values.min())
+                max_val = float(values.max())
+                insights.append(f"- **{col_name}:**")
+                insights.append(f"  - Average: {avg:.2f}")
+                insights.append(f"  - Range: {min_val:.2f} - {max_val:.2f}")
+            # For year, show range
+            elif col == "year":
+                min_val = int(values.min())
+                max_val = int(values.max())
+                insights.append(f"- **{col_name}:** Range: {min_val} - {max_val}")
+            # For other numeric fields, show both sum and average
+            else:
+                total = float(values.sum())
+                avg = float(values.mean())
+                min_val = float(values.min())
+                max_val = float(values.max())
+                insights.append(f"- **{col_name}:**")
+                insights.append(f"  - Total/Sum: {total:,.2f}")
+                insights.append(f"  - Average: {avg:.2f}")
+                insights.append(f"  - Range: {min_val:.2f} - {max_val:.2f}")
+    
+    # Trends if year is available
+    if "year" in df.columns and "hospitalizations" in df.columns:
+        year_hosp = df.groupby("year")["hospitalizations"].sum().sort_index()
+        if len(year_hosp) > 1:
+            first_year = year_hosp.iloc[0]
+            last_year = year_hosp.iloc[-1]
+            if first_year > 0:
+                change_pct = ((last_year - first_year) / first_year) * 100
+                insights.append(f"\n**Trend Analysis:**")
+                insights.append(f"- Hospitalization trend: {change_pct:+.1f}% change from {int(year_hosp.index[0])} to {int(year_hosp.index[-1])}")
+    
+    return "\n".join(insights)
+
+
+def format_aggregate_results(results: List[Dict[str, Any]]) -> str:
+    """
+    Format aggregate results as readable text for GPT.
+    
+    Args:
+        results: List of aggregate result dictionaries
+        
+    Returns:
+        Formatted text string
+    """
+    if not results:
+        return "No aggregate results."
+    
+    formatted_lines = []
+    for i, result in enumerate(results, 1):
+        lines = [f"**Aggregate Result {i}:**"]
+        
+        # Remove internal flags
+        clean_result = {k: v for k, v in result.items() if not k.startswith("_")}
+        
+        # Format each field
+        for key, value in sorted(clean_result.items()):
+            if value is not None:
+                formatted_key = key.replace("_", " ").title()
+                if isinstance(value, float):
+                    if value.is_integer():
+                        lines.append(f"  - {formatted_key}: {int(value):,}")
+                    else:
+                        lines.append(f"  - {formatted_key}: {value:,.2f}")
+                else:
+                    lines.append(f"  - {formatted_key}: {value:,}")
+        
+        formatted_lines.append("\n".join(lines))
+    
+    return "\n\n".join(formatted_lines)
+
+
+async def generate_aggregate_narrative(
+    query: str,
+    aggregate_results: str
+) -> str:
+    """
+    Generate a narrative response using GPT based on aggregate query results.
+    
+    Args:
+        query: Original user query
+        aggregate_results: Formatted aggregate results text
+        
+    Returns:
+        Narrative response string
+    """
+    openai_service = get_openai_service()
+    
+    system_prompt = """You are a medical data analyst assistant. Analyze the provided aggregate query results to generate a clear, informative narrative response that:
+1. Directly answers the user's query using the aggregate data
+2. Highlights key numbers and statistics
+3. Provides context and interpretation
+4. Mentions that a detailed aggregate data table is shown below
+
+Keep the response concise (2-4 paragraphs) and focus on the specific numbers requested."""
+    
+    user_message = f"""User Query: "{query}"
+
+Aggregate Results:
+{aggregate_results}
+
+Generate a narrative response that directly answers the user's query using these aggregate results. Be specific with numbers and provide clear interpretation."""
+    
+    try:
+        messages = [
+            build_system_message(system_prompt),
+            build_user_message(user_message)
+        ]
+        
+        response = await openai_service.client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            temperature=0.2,
+            max_tokens=5000
+        )
+        
+        narrative = response.choices[0].message.content
+        return narrative.strip()
+        
+    except Exception as e:
+        print(f"❌ Error generating aggregate narrative: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+async def generate_hybrid_narrative(
+    query: str,
+    insights: str,
+    top_records: List[Dict[str, Any]],
+    total_records: int
+) -> str:
+    """
+    Generate a narrative response using GPT based on insights and top records.
+    
+    Args:
+        query: Original user query
+        insights: Extracted insights from records
+        top_records: Top K records for context
+        total_records: Total number of records found
+        
+    Returns:
+        Narrative response string
+    """
+    openai_service = get_openai_service()
+    
+    # Format top records for context
+    records_text = format_record_list(top_records[:10])  # Limit to 10 for token efficiency
+    
+    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights and sample records to generate a clear, informative narrative response that:
+1. Directly addresses the user's query
+2. Highlights key findings and patterns
+3. Provides context and interpretation
+4. Mentions that a detailed data table is shown below
+
+Keep the response concise (2-4 paragraphs) and focus on actionable insights."""
+    
+    user_message = f"""User Query: "{query}"
+
+Data Insights:
+{insights}
+
+Sample Records (showing top {len(top_records)} of {total_records} total records):
+{records_text}
+
+Generate a narrative response that explains what the data shows and answers the user's query. The full data table will be displayed below, so focus on interpretation and insights."""
+    
+    try:
+        messages = [
+            build_system_message(system_prompt),
+            build_user_message(user_message)
+        ]
+        
+        response = await openai_service.client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            temperature=0.2,
+            max_tokens=5000
+        )
+        
+        narrative = response.choices[0].message.content
+        return narrative.strip()
+        
+    except Exception as e:
+        print(f"❌ Error generating narrative: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
 
 
 def format_record_list(results: List[Dict[str, Any]]) -> str:

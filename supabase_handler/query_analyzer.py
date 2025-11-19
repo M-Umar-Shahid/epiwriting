@@ -46,6 +46,8 @@ The database has a table 'crohns_hospitalizations' with columns:
 Use "sql" when:
 - The user wants exact numbers, statistics, filtering, or data ranges.
 - The query references state names, years, months, or wants raw records.
+- The user asks for aggregations: "count", "total", "sum", "average", "avg", "number of", "how many".
+- Examples: "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions".
 
 Use "semantic_records" when:
 - The user wants *similar procedures*, *related cases*, *semantic matches*, but still expects full database rows.
