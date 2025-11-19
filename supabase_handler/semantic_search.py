@@ -39,7 +39,12 @@ async def execute_semantic_search(
     print("✅ Supabase client obtained")
 
     # Decide which columns to fetch
-    select_cols = text_column if return_text else "*"
+    # When return_text=True, we still need procedure_embedding to calculate similarity
+    # We'll filter to just text_column in the final results
+    if return_text:
+        select_cols = f"{text_column},procedure_embedding"
+    else:
+        select_cols = "*"
 
     try:
         # Fetch all records (RPC version is optional)
@@ -85,14 +90,27 @@ async def execute_semantic_search(
                 records_with_embeddings += 1
 
         print(f"✅ Calculated similarity for {records_with_embeddings} records")
+        
+        if records_with_embeddings == 0:
+            print("⚠️  WARNING: No records with embeddings found! Cannot compute similarity.")
+            print("   This might mean embeddings haven't been generated for the records yet.")
+            return []
 
         # Sort by similarity and pick top_k
         results.sort(key=lambda x: x.get("similarity", 0), reverse=True)
         final_results = results[:top_k]
+        
+        # Log similarity scores for debugging
+        if final_results:
+            top_similarity = final_results[0].get("similarity", 0)
+            bottom_similarity = final_results[-1].get("similarity", 0)
+            print(f"📊 Similarity scores - Top: {top_similarity:.4f}, Bottom: {bottom_similarity:.4f}")
 
         # If return_text=True, reduce results to just text context
         if return_text:
             final_results = [{"text": r.get(text_column, ""), "similarity": r.get("similarity", 0)} for r in final_results]
+            # Filter out empty text
+            final_results = [r for r in final_results if r.get("text", "").strip()]
 
         print(f"✅ Semantic search complete. Returning {len(final_results)} records")
         print("-"*80 + "\n")
