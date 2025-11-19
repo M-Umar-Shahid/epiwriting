@@ -67,32 +67,11 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             )
 
             # If nothing found — fallback
-            from anthropic import Anthropic, HUMAN_PROMPT, AI_PROMPT
+            from anthropic import Anthropic
             import os
 
             claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-            SYSTEM_PROMPT = """
-                You are a highly knowledgeable medical data assistant specializing in Crohn's disease hospitalization data. 
-
-                - You have access to structured data tables and text records containing insights about hospitalizations, procedures, patients, and outcomes. 
-                - You summarize large datasets clearly, highlight key trends, statistics, and relevant insights.
-                - When the user query references specific numbers, aggregations, or filters, always mention that if relevant data is available. 
-                - When the query is conceptual, provide a clear, concise explanation using context from the provided text.
-                - Always maintain a professional, factual, and helpful tone. 
-                - If no relevant context is available, admit it politely and offer helpful guidance or suggestions.
-
-                Instructions for generating responses:
-                - Base your answers only on the given context. Do not hallucinate data.
-                - Keep answers structured and easy to read (use bullets, summaries, or tables if needed).
-                - Avoid repeating content unnecessarily.
-                """
-            # Step 1: Get semantic text from DB
-            results = await execute_semantic_search(
-                query, 
-                top_k=50,  # high number to fetch all relevant records
-                return_text=True,
-                text_column="text_representation"
-            )
+            
 
             # Step 2: If no text was found, fallback to a generic explanation
             if not results:
@@ -106,20 +85,23 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
                 """
 
                 msg = cl.Message(content="")
+                await msg.send()
 
-                # Stream response from Claude
                 with claude_client.messages.stream(
                     max_tokens=2000,
                     temperature=0.2,
                     messages=[{"role": "user", "content": user_prompt}],
-                    model="claude-sonnet-4-5",) as stream:
+                    model="claude-sonnet-4-5",
+                ) as stream:
 
                     for text in stream.text_stream:
-                        print(text, end="", flush=True)
+                        if text:
+                            await msg.stream_token(text)
 
                 await msg.update()
                 await loading_msg.remove()
                 return
+
 
             # Step 3: Generate AI-written answer using the text context
             loading_msg.content = "🧠 Summarizing context..."
@@ -138,21 +120,23 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             """
 
             msg = cl.Message(content="")
+            await msg.send()
 
-            # Stream response from Claude with context
             with claude_client.messages.stream(
-                    max_tokens=2000,
-                    temperature=0.2,
-                    messages=[{"role": "user", "content": user_prompt}],
-                    model="claude-sonnet-4-5",) as stream:
+                max_tokens=2000,
+                temperature=0.2,
+                messages=[{"role": "user", "content": user_prompt}],
+                model="claude-sonnet-4-5",
+            ) as stream:
 
-                    for text in stream.text_stream:
-                        print(text, end="", flush=True)
-
+                for text in stream.text_stream:
+                    if text:
+                        await msg.stream_token(text)
 
             await msg.update()
             await loading_msg.remove()
             return
+
 
         # Step 3: Format results for LLM
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
