@@ -22,13 +22,6 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         chat_history: Previous conversation history
         loading_msg: Optional existing loading message
     """
-    print("\n" + "="*80)
-    print("🚀 SUPABASE HANDLER - START")
-    print("="*80)
-    print(f"  Query: {query}")
-    print(f"  Chat history length: {len(chat_history)} messages")
-    print("="*80 + "\n")
-    
     try:
         if loading_msg is None:
             loading_msg = cl.Message(content="🔍 Analyzing query...")
@@ -98,68 +91,41 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         if results:
             try:
                 import pandas as pd
-                # Remove procedure_embedding from display (too large)
+                # Remove procedure_embedding, text_representation, and created_at from display
+                columns_to_exclude = {"procedure_embedding", "text_representation", "created_at"}
                 display_results = []
                 for record in results:
-                    display_record = {k: v for k, v in record.items() if k != "procedure_embedding"}
+                    display_record = {k: v for k, v in record.items() if k not in columns_to_exclude}
                     display_results.append(display_record)
                 
                 # Create pandas DataFrame
                 df = pd.DataFrame(display_results)
-                print(f"✅ DataFrame created with {len(df)} rows and {len(df.columns)} columns")
-                print(f"   Columns: {list(df.columns)[:5]}..." if len(df.columns) > 5 else f"   Columns: {list(df.columns)}")
                 
                 # Send dataframe using EXACT Chainlit template
                 # The "No cloud storage" warning might be preventing display
                 # Let's try the exact working pattern step by step
                 try:
-                    # Limit to 15 rows (same as working example)
-                    df_display = df.head(15) if len(df) > 15 else df
-                    print("dataframe :", df_display ,"\n")
-                    print(f"   DataFrame to send: {len(df_display)} rows x {len(df_display.columns)} columns")
-                    print(f"   DataFrame sample:\n{df_display.head(3).to_string()}")
+                    # Display all records - no limit
+                    df_display = df
                     
                     # Try creating dataframe element and verify it's valid
-                    print(f"   Creating dataframe element...")
                     dataframe_element = cl.Dataframe(data=df_display, display="inline", name="Dataframe")
-                    print("dataframe_element :", dataframe_element ,"\n")
-                    print(f"   ✅ Dataframe element created: {type(dataframe_element)}")
-                    print(f"   Element attributes: {dir(dataframe_element)[:10]}...")
                     
                     # Create elements list - EXACT as working example
                     elements = [dataframe_element]
-                    print(f"   ✅ Elements list created with {len(elements)} element(s)")
-                    print(f"   Elements list type: {type(elements)}")
-                    print(f"   First element type: {type(elements[0])}")
                     
                     # Try sending message - EXACT pattern from working example
                     # This is the EXACT code that works in the user's example
-                    msg_content = f"**📊 Hospitalization Data ({len(results)} total records, showing first {len(df_display)}):**"
-                    
-                    print(f"\n   Sending message with EXACT template pattern...")
-                    print(f"   Message content length: {len(msg_content)} chars")
-                    print(f"   Elements count: {len(elements)}")
+                    msg_content = f"**📊 Hospitalization Data ({len(results)} total records):**"
                     
                     # EXACT pattern: elements = [cl.Dataframe(...)] then await cl.Message(..., elements=elements).send()
                     dataframe_msg = cl.Message(
                         content=msg_content,
                         elements=elements
                     )
-                    print(f"   ✅ Message object created")
-                    print(f"   Message elements: {dataframe_msg.elements if hasattr(dataframe_msg, 'elements') else 'N/A'}")
+    
                     
                     await dataframe_msg.send()
-                    print(f"   ✅ Message.send() call completed without exception")
-                    
-                    # Verify by sending a simple test message
-                    await asyncio.sleep(0.3)
-                    await cl.Message(content="✅ Dataframe should be visible above this message").send()
-                    print(f"✅ Test message sent - if you see this but not the dataframe, there's a display issue")
-                    
-                    if len(df) > 15:
-                        await cl.Message(
-                            content=f"*Note: Showing first 15 rows. Total records: {len(results)}*"
-                        ).send()
                         
                 except Exception as e:
                     print(f"❌ Error sending dataframe: {e}")
@@ -181,10 +147,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
                 import traceback
                 traceback.print_exc()
         
-        # Skip LLM response for now (as requested)
-        print(f"📊 Query completed. Retrieved {len(results)} records.")
-        print(f"📊 Dataframe should be displayed above.")
-        
+    
         # Remove loading message
         try:
             await loading_msg.remove()
@@ -247,10 +210,11 @@ def format_record_list(results: List[Dict[str, Any]]) -> str:
         Formatted text string
     """
     formatted_lines = []
+    excluded_keys = {"procedure_embedding", "similarity", "text_representation", "created_at"}
     for i, record in enumerate(results, 1):
         lines = [f"Record {i}:"]
         for key, value in record.items():
-            if key not in ["procedure_embedding", "similarity"] and value is not None:
+            if key not in excluded_keys and value is not None:
                 formatted_key = key.replace("_", " ").title()
                 lines.append(f"  {formatted_key}: {value}")
         if "similarity" in record:
