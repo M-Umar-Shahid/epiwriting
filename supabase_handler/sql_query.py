@@ -188,25 +188,119 @@ Examples:
         # Remove limit to get all records, or set a very high limit
         # Check if user wants all records or if there's a specific limit in the query
         limit = filters.get("limit")
-        if limit is not None and isinstance(limit, int) and limit > 0 and limit < 10000:
-            # User specified a reasonable limit
+        use_pagination = False
+        if limit is not None and isinstance(limit, int) and limit > 0 and limit <= 1000:
+            # User specified a reasonable limit that fits in one request
             query = query.limit(limit)
             query_params["limit"] = limit
             print(f"  Limit: {limit} (user specified)")
+        elif limit is not None and isinstance(limit, int) and limit > 1000:
+            # User specified a limit > 1000, need pagination
+            query_params["limit"] = f"{limit} (will use pagination)"
+            use_pagination = True
+            print(f"  Limit: {limit} (user specified, will use pagination)")
         else:
-            # No limit specified or null - get all records
-            # Supabase has a default limit, so we'll use a very high number to get all records
-            # Note: Supabase PostgREST has a default limit, but we'll request a very high number
-            query = query.limit(1000000)  # Very high limit to get all records (1 million)
-            query_params["limit"] = "1000000 (fetching all matching records)"
-            print(f"  Limit: None (fetching all matching records, max 1,000,000)")
+            # No limit specified or null - get all records using pagination
+            query_params["limit"] = "All records (using pagination)"
+            use_pagination = True
+            print(f"  Limit: None (fetching all matching records using pagination)")
         print("="*80 + "\n")
         
-        # Execute query
+        # Execute query with pagination if needed
         print("  Executing query on Supabase...")
-        response = query.execute()
-        results = response.data if response.data else []
-        print(f"✅ Query executed. Retrieved {len(results)} records")
+        if use_pagination:
+            # Supabase PostgREST has a default max limit of 1000 records per request
+            # We need to paginate to get all records
+            BATCH_SIZE = 1000
+            results = []
+            offset = 0
+            
+            print(f"  Using pagination (batch size: {BATCH_SIZE})...")
+            while True:
+                # Build query for this batch
+                batch_query = client.table("crohns_hospitalizations").select("*")
+                
+                # Reapply all filters
+                if filters.get("state"):
+                    state_value = filters["state"]
+                    if isinstance(state_value, list):
+                        batch_query = batch_query.in_("state", state_value)
+                    elif "," in state_value:
+                        states = [s.strip() for s in state_value.split(",")]
+                        batch_query = batch_query.in_("state", states)
+                    else:
+                        batch_query = batch_query.eq("state", state_value)
+                
+                if filters.get("region"):
+                    batch_query = batch_query.eq("region", filters["region"])
+                
+                if filters.get("year"):
+                    year_filter = filters["year"]
+                    if isinstance(year_filter, dict):
+                        if "gte" in year_filter:
+                            batch_query = batch_query.gte("year", year_filter["gte"])
+                        if "lte" in year_filter:
+                            batch_query = batch_query.lte("year", year_filter["lte"])
+                    elif isinstance(year_filter, int):
+                        batch_query = batch_query.eq("year", year_filter)
+                
+                if filters.get("month"):
+                    batch_query = batch_query.eq("month", filters["month"])
+                
+                # Handle "last N years" pattern
+                query_lower = query_text.lower()
+                year_filter_already_applied = filters.get("year") is not None
+                if "last" in query_lower and "year" in query_lower and not year_filter_already_applied:
+                    import re
+                    match = re.search(r"last\s+(\d+)\s+years?", query_lower)
+                    if match:
+                        years_back = int(match.group(1))
+                        from datetime import datetime
+                        current_year = datetime.now().year
+                        min_year = current_year - years_back
+                        batch_query = batch_query.gte("year", min_year)
+                
+                # Handle multiple states mentioned in query
+                if "são paulo" in query_lower or "sao paulo" in query_lower:
+                    if "rio" in query_lower or "janeiro" in query_lower:
+                        states_list = ["São Paulo", "Rio de Janeiro"]
+                        batch_query = batch_query.in_("state", states_list)
+                    else:
+                        batch_query = batch_query.eq("state", "São Paulo")
+                elif "rio de janeiro" in query_lower or ("rio" in query_lower and "janeiro" in query_lower):
+                    batch_query = batch_query.eq("state", "Rio de Janeiro")
+                
+                # Apply pagination
+                batch_query = batch_query.range(offset, offset + BATCH_SIZE - 1)
+                
+                # Execute batch query
+                batch_response = batch_query.execute()
+                batch_results = batch_response.data if batch_response.data else []
+                
+                if not batch_results:
+                    # No more records
+                    break
+                
+                results.extend(batch_results)
+                print(f"    Batch {offset // BATCH_SIZE + 1}: Retrieved {len(batch_results)} records (total so far: {len(results)})")
+                
+                # If we got fewer records than the batch size, we've reached the end
+                if len(batch_results) < BATCH_SIZE:
+                    break
+                
+                # Check if we've reached the user-specified limit
+                if limit is not None and isinstance(limit, int) and len(results) >= limit:
+                    results = results[:limit]
+                    break
+                
+                offset += BATCH_SIZE
+            
+            print(f"✅ Pagination complete. Retrieved {len(results)} records in total")
+        else:
+            # Single query execution (limit <= 1000)
+            response = query.execute()
+            results = response.data if response.data else []
+            print(f"✅ Query executed. Retrieved {len(results)} records")
         
         # Print sample of results
         if results:

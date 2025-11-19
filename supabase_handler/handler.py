@@ -54,7 +54,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             print("🔎 Step 2: Executing semantic search...")
             loading_msg.content = "🔎 Performing semantic search..."
             await loading_msg.update()
-            results = await execute_semantic_search(query, top_k=10)
+            results = await execute_semantic_search(query, top_k=100)
             print(f"✅ Semantic search executed. Results: {len(results)} records")
         
         # Step 3: Format results for LLM

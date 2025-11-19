@@ -93,22 +93,46 @@ async def execute_semantic_search(query_text: str, top_k: int = 10) -> List[Dict
         # Fallback: if RPC doesn't exist, try direct query with PostgREST
         # Note: This is a workaround - proper vector search requires RPC or raw SQL
         print(f"⚠️  RPC call failed: {e}")
-        print("  Trying alternative approach (Python-based similarity)...")
+        print("  RPC function 'match_crohns_hospitalizations' not found in database.")
+        print("  Trying alternative approach (Python-based similarity with pagination)...")
+        print("  Note: For better performance, create the RPC function in Supabase (see README.md)")
         
-        # Alternative: Use Supabase's query builder with filter
+        # Alternative: Use Supabase's query builder with pagination
         # This is less efficient but works if RPC isn't set up
         try:
-            # Get all records and filter in Python (not ideal, but works)
+            # Get all records with pagination and filter in Python (not ideal, but works)
             # In production, you should set up the RPC function
-            print("  Fetching records from database...")
-            all_records = client.table("crohns_hospitalizations").select("*").limit(1000).execute()
+            print("  Fetching all records from database (with pagination)...")
             
-            if not all_records.data:
+            # Use pagination to get all records (not just 1000)
+            BATCH_SIZE = 1000
+            all_records_data = []
+            offset = 0
+            
+            while True:
+                # Fetch records in batches (we'll filter for embeddings in Python)
+                batch_query = client.table("crohns_hospitalizations").select("*")
+                batch_query = batch_query.range(offset, offset + BATCH_SIZE - 1)
+                batch_response = batch_query.execute()
+                batch_data = batch_response.data if batch_response.data else []
+                
+                if not batch_data:
+                    break
+                
+                all_records_data.extend(batch_data)
+                print(f"    Batch {offset // BATCH_SIZE + 1}: Retrieved {len(batch_data)} records (total so far: {len(all_records_data)})")
+                
+                if len(batch_data) < BATCH_SIZE:
+                    break
+                
+                offset += BATCH_SIZE
+            
+            if not all_records_data:
                 print("⚠️  No records found in database")
                 print("-"*80 + "\n")
                 return []
             
-            print(f"  Retrieved {len(all_records.data)} records for similarity calculation")
+            print(f"  Retrieved {len(all_records_data)} total records for similarity calculation")
             
             # Calculate similarity for each record
             print("  Calculating similarity scores...")
@@ -122,7 +146,7 @@ async def execute_semantic_search(query_text: str, top_k: int = 10) -> List[Dict
                 print("⚠️  Warning: numpy not available, using simple dot product for similarity")
             
             records_with_embeddings = 0
-            for record in all_records.data:
+            for record in all_records_data:
                 if record.get("procedure_embedding"):
                     record_embedding = record["procedure_embedding"]
                     
