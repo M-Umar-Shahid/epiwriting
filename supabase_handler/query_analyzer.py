@@ -4,6 +4,7 @@ Query analyzer to decide between SQL and semantic search
 
 from services.openai import get_openai_service
 from typing import Literal
+from datetime import datetime
 import json
 
 
@@ -33,7 +34,17 @@ async def analyze_query_type(query: str) -> Literal["sql", "semantic"]:
     
     print("  OpenAI service available, calling GPT for analysis...")
     
+    # Get current date for context
+    current_date = datetime.now()
+    current_year = current_date.year
+    
     prompt = f"""Analyze the following user query about Crohn's disease hospitalization data and determine the best query method.
+
+CURRENT DATE CONTEXT:
+- Current date: {current_date.strftime('%Y-%m-%d')}
+- Current year: {current_year}
+- When user says "last year" or "last years", calculate from current year backwards
+- Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
 
 Query: "{query}"
 
@@ -46,6 +57,8 @@ The database has a table 'crohns_hospitalizations' with columns:
 Use "sql" when:
 - The user wants exact numbers, statistics, filtering, or data ranges.
 - The query references state names, years, months, or wants raw records.
+- The user asks for aggregations: "count", "total", "sum", "average", "avg", "number of", "how many".
+- Examples: "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions".
 
 Use "semantic_records" when:
 - The user wants *similar procedures*, *related cases*, *semantic matches*, but still expects full database rows.

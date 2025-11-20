@@ -6,17 +6,25 @@ This script:
 2. For each row, creates a text representation
 3. Generates embeddings using OpenAI (text-embedding-3-large, 256 dimensions)
 4. Inserts records into Supabase with embeddings
+
+Usage:
+    python load_data.py --data-type hospitalizations
+    python load_data.py --data-type outpatients
+    python load_data.py --data-type outpatients_drug_distribution
+    python load_data.py --data-type out_specialty
+    python load_data.py --data-type ans_hospitalizations
 """
 
 import os
 import sys
+import argparse
 import pandas as pd
 from openai import OpenAI
 from supabase import create_client, Client
 from dotenv import load_dotenv
 from tqdm import tqdm
 import time
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import unicodedata
 
 # Load environment variables
@@ -28,13 +36,12 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 EMBEDDING_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-large")
 EMBEDDING_DIMENSION = int(os.getenv("OPENAI_EMBEDDING_DIMENSION", "256"))
+BATCH_SIZE = 100  # Process embeddings in batches to avoid rate limits
 
 # Get the directory where this script is located
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-# Go up one level to project root, then to data folder
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
-CSV_FILE_PATH = os.path.join(PROJECT_ROOT, "data", "Crohn_s disease", "EW Hospitalizations - Doença de Crohn.csv")
-BATCH_SIZE = 100  # Process embeddings in batches to avoid rate limits
+DATA_DIR = os.path.join(PROJECT_ROOT, "data", "Crohn_s disease")
 
 # Validate environment variables
 if not OPENAI_API_KEY:
@@ -48,23 +55,98 @@ if not SUPABASE_KEY:
 openai_client = OpenAI(api_key=OPENAI_API_KEY)
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# Field mapping: CSV column name -> database field name
-# Fields marked as text will be normalized (lowercase, no diacritics)
-# Fields marked as numeric will be kept as-is
-FIELD_MAPPING = {
-    'Year': {'db_field': 'year', 'type': 'int'},
-    'Month': {'db_field': 'month', 'type': 'text'},
-    'Region': {'db_field': 'region', 'type': 'text'},
-    'State': {'db_field': 'state', 'type': 'text'},
-    'Main Procedure': {'db_field': 'main_procedure', 'type': 'text'},
-    'Number of hospitalizations': {'db_field': 'hospitalizations', 'type': 'int'},
-    'Number of Patients': {'db_field': 'patients', 'type': 'int'},
-    'Average Age': {'db_field': 'avg_age', 'type': 'float'},
-    'Average Stay': {'db_field': 'avg_stay', 'type': 'float'},
-    'Average Hospitalization Amount': {'db_field': 'avg_hosp_amount', 'type': 'float'},
-    'Avergage ICU Amount': {'db_field': 'avg_icu_amount', 'type': 'float'},
-    'Number of Deaths': {'db_field': 'deaths', 'type': 'float'},
-    'Number of Readmissions': {'db_field': 'readmissions', 'type': 'int'},
+# Data type configurations
+DATA_TYPE_CONFIGS = {
+    'hospitalizations': {
+        'table_name': 'crohns_hospitalizations',
+        'csv_file': 'EW Hospitalizations - Doença de Crohn.csv',
+        'embedding_column': 'procedure_embedding',
+        'field_mapping': {
+            'Year': {'db_field': 'year', 'type': 'int'},
+            'Month': {'db_field': 'month', 'type': 'text'},
+            'Region': {'db_field': 'region', 'type': 'text'},
+            'State': {'db_field': 'state', 'type': 'text'},
+            'Main Procedure': {'db_field': 'main_procedure', 'type': 'text'},
+            'Number of hospitalizations': {'db_field': 'hospitalizations', 'type': 'int'},
+            'Number of Patients': {'db_field': 'patients', 'type': 'int'},
+            'Average Age': {'db_field': 'avg_age', 'type': 'float'},
+            'Average Stay': {'db_field': 'avg_stay', 'type': 'float'},
+            'Average Hospitalization Amount': {'db_field': 'avg_hosp_amount', 'type': 'float'},
+            'Avergage ICU Amount': {'db_field': 'avg_icu_amount', 'type': 'float'},
+            'Number of Deaths': {'db_field': 'deaths', 'type': 'float'},
+            'Number of Readmissions': {'db_field': 'readmissions', 'type': 'int'},
+        }
+    },
+    'outpatients': {
+        'table_name': 'crohns_outpatients',
+        'csv_file': 'EW Outpatients - Doença de Crohn.csv',
+        'embedding_column': 'procedure_embedding',
+        'field_mapping': {
+            'Year': {'db_field': 'year', 'type': 'int'},
+            'Month': {'db_field': 'month', 'type': 'text'},
+            'Region': {'db_field': 'region', 'type': 'text'},
+            'State': {'db_field': 'state', 'type': 'text'},
+            'ICD Description': {'db_field': 'icd_description', 'type': 'text'},
+            'Gender': {'db_field': 'gender', 'type': 'text'},
+            'Procedure': {'db_field': 'procedure', 'type': 'text'},
+            'Number of Patients': {'db_field': 'patients', 'type': 'int'},
+            'Number of New Patients': {'db_field': 'new_patients', 'type': 'int'},
+            'Number of Procedures': {'db_field': 'procedures', 'type': 'int'},
+            'Average Age': {'db_field': 'avg_age', 'type': 'float'},
+            'Approved Value': {'db_field': 'approved_value', 'type': 'float'},
+        }
+    },
+    'outpatients_drug_distribution': {
+        'table_name': 'crohns_outpatients_drug_distribution',
+        'csv_file': 'EW Outpatients Drug Distribution - Doença de Crohn.csv',
+        'embedding_column': 'procedure_embedding',
+        'field_mapping': {
+            'Year': {'db_field': 'year', 'type': 'int'},
+            'Month': {'db_field': 'month', 'type': 'text'},
+            'Region': {'db_field': 'region', 'type': 'text'},
+            'State': {'db_field': 'state', 'type': 'text'},
+            'ICD Description': {'db_field': 'icd_description', 'type': 'text'},
+            'Drug': {'db_field': 'drug', 'type': 'text'},
+            'SKU': {'db_field': 'sku', 'type': 'text'},
+            'Gender': {'db_field': 'gender', 'type': 'text'},
+            'Number of Patients': {'db_field': 'patients', 'type': 'int'},
+            'Dispensed Units': {'db_field': 'dispensed_units', 'type': 'float'},
+        }
+    },
+    'out_specialty': {
+        'table_name': 'crohns_out_specialty',
+        'csv_file': 'EW Out Specialty - Doença de Crohn.csv',
+        'embedding_column': 'procedure_embedding',
+        'field_mapping': {
+            'Year': {'db_field': 'year', 'type': 'int'},
+            'Month': {'db_field': 'month', 'type': 'text'},
+            'Region': {'db_field': 'region', 'type': 'text'},
+            'State': {'db_field': 'state', 'type': 'text'},
+            'ICD Description': {'db_field': 'icd_description', 'type': 'text'},
+            'Gender': {'db_field': 'gender', 'type': 'text'},
+            'Specialty': {'db_field': 'specialty', 'type': 'text'},
+            'Number of Patients': {'db_field': 'patients', 'type': 'int'},
+            'Number of New Patients': {'db_field': 'new_patients', 'type': 'int'},
+            'Number of Procedures': {'db_field': 'procedures', 'type': 'int'},
+            'Average Age': {'db_field': 'avg_age', 'type': 'float'},
+        }
+    },
+    'ans_hospitalizations': {
+        'table_name': 'crohns_ans_hospitalizations',
+        'csv_file': 'EW ANS Hospitalizations - Doença de Crohn.csv',
+        'embedding_column': 'procedure_embedding',
+        'field_mapping': {
+            'Year': {'db_field': 'year', 'type': 'int'},
+            'Month': {'db_field': 'month', 'type': 'text'},
+            'Region': {'db_field': 'region', 'type': 'text'},
+            'State': {'db_field': 'state', 'type': 'text'},
+            'City': {'db_field': 'city', 'type': 'text'},
+            'ICD Description': {'db_field': 'icd_description', 'type': 'text'},
+            'Number of Hospitalizations': {'db_field': 'hospitalizations', 'type': 'int'},
+            'Number of Procedures': {'db_field': 'procedures', 'type': 'int'},
+            'Average Hospitalization Amount': {'db_field': 'avg_hosp_amount', 'type': 'float'},
+        }
+    }
 }
 
 
@@ -118,14 +200,14 @@ def normalize_value(value: Any, field_type: str) -> Any:
         return value
 
 
-def create_text_representation(row: pd.Series) -> str:
+def create_text_representation(row: pd.Series, field_mapping: Dict[str, Dict[str, Any]]) -> str:
     """
     Create a text representation of a row for embedding.
     Includes all relevant information about the record.
     Text fields are automatically normalized (lowercase, no diacritics) for consistency.
     """
     text_parts = []
-    for csv_col, mapping in FIELD_MAPPING.items():
+    for csv_col, mapping in field_mapping.items():
         if csv_col in row:
             value = row[csv_col]
             field_type = mapping['type']
@@ -157,7 +239,13 @@ def generate_embeddings(texts: List[str]) -> List[List[float]]:
         raise
 
 
-def prepare_record(row: pd.Series, embedding: List[float], text_representation: str) -> Dict[str, Any]:
+def prepare_record(
+    row: pd.Series, 
+    embedding: List[float], 
+    text_representation: str,
+    field_mapping: Dict[str, Dict[str, Any]],
+    embedding_column: str
+) -> Dict[str, Any]:
     """
     Prepare a record for insertion into Supabase.
     Automatically normalizes all text fields (lowercase, no diacritics) and keeps numeric fields as-is.
@@ -167,11 +255,13 @@ def prepare_record(row: pd.Series, embedding: List[float], text_representation: 
         row: Pandas Series with CSV row data
         embedding: Vector embedding for semantic search
         text_representation: Full text representation of all fields (same format used for embedding)
+        field_mapping: Field mapping configuration for this data type
+        embedding_column: Name of the embedding column in the database
     """
     record = {}
     
-    # Process all fields from FIELD_MAPPING
-    for csv_col, mapping in FIELD_MAPPING.items():
+    # Process all fields from field_mapping
+    for csv_col, mapping in field_mapping.items():
         if csv_col in row:
             db_field = mapping['db_field']
             field_type = mapping['type']
@@ -182,22 +272,43 @@ def prepare_record(row: pd.Series, embedding: List[float], text_representation: 
     # Add text representation (for semantic queries and OpenAI analysis)
     record["text_representation"] = text_representation
     
-    # Add embedding (not from CSV)
-    record["procedure_embedding"] = embedding
+    # Add embedding (not from CSV) - use the appropriate column name for this data type
+    record[embedding_column] = embedding
     
     return record
 
 
-def load_data():
+def load_data(data_type: str, clear_table: bool = False):
     """
     Main function to load CSV data into Supabase with embeddings.
+    
+    Args:
+        data_type: Type of data to load (e.g., 'hospitalizations', 'outpatients', etc.)
+        clear_table: If True, clear the table before inserting new data
     """
-    print("Loading CSV file...")
-    df = pd.read_csv(CSV_FILE_PATH, sep=';', encoding='utf-8')
+    # Get configuration for this data type
+    if data_type not in DATA_TYPE_CONFIGS:
+        available_types = ', '.join(DATA_TYPE_CONFIGS.keys())
+        raise ValueError(f"Unknown data type: {data_type}. Available types: {available_types}")
+    
+    config = DATA_TYPE_CONFIGS[data_type]
+    table_name = config['table_name']
+    csv_file = config['csv_file']
+    field_mapping = config['field_mapping']
+    embedding_column = config['embedding_column']
+    
+    # Construct CSV file path
+    csv_file_path = os.path.join(DATA_DIR, csv_file)
+    
+    if not os.path.exists(csv_file_path):
+        raise FileNotFoundError(f"CSV file not found: {csv_file_path}")
+    
+    print(f"Loading CSV file: {csv_file}")
+    df = pd.read_csv(csv_file_path, sep=';', encoding='utf-8')
     print(f"Loaded {len(df)} records from CSV")
     
-    # Validate required columns exist (automatically from FIELD_MAPPING)
-    required_columns = list(FIELD_MAPPING.keys())
+    # Validate required columns exist
+    required_columns = list(field_mapping.keys())
     missing_columns = [col for col in required_columns if col not in df.columns]
     if missing_columns:
         print(f"⚠️  Warning: Missing columns: {missing_columns}")
@@ -205,14 +316,19 @@ def load_data():
         raise ValueError(f"CSV file is missing required columns: {missing_columns}")
     
     # Check if table is empty or if we should clear it first
-    print("\nChecking existing records...")
-    existing_count = supabase.table("crohns_hospitalizations").select("id", count="exact").execute()
+    print(f"\nChecking existing records in table '{table_name}'...")
+    existing_count = supabase.table(table_name).select("id", count="exact").execute()
     if existing_count.count and existing_count.count > 0:
-        response = input(f"\nFound {existing_count.count} existing records. Clear table before inserting? (y/n): ")
-        if response.lower() == 'y':
-            print("Clearing existing records...")
-            supabase.table("crohns_hospitalizations").delete().neq("id", 0).execute()  # Delete all records
+        if clear_table:
+            print(f"Clearing {existing_count.count} existing records...")
+            supabase.table(table_name).delete().neq("id", 0).execute()
             print("Table cleared.")
+        else:
+            response = input(f"\nFound {existing_count.count} existing records. Clear table before inserting? (y/n): ")
+            if response.lower() == 'y':
+                print("Clearing existing records...")
+                supabase.table(table_name).delete().neq("id", 0).execute()
+                print("Table cleared.")
     
     print("\nProcessing records and generating embeddings...")
     
@@ -225,7 +341,7 @@ def load_data():
         batch_df = df.iloc[i:i+BATCH_SIZE]
         
         # Create text representations for the batch
-        texts = [create_text_representation(row) for _, row in batch_df.iterrows()]
+        texts = [create_text_representation(row, field_mapping) for _, row in batch_df.iterrows()]
         
         # Generate embeddings for the batch
         try:
@@ -240,9 +356,9 @@ def load_data():
         for idx, (_, row) in enumerate(batch_df.iterrows()):
             try:
                 # Create text representation for this record (same as used for embedding)
-                text_repr = create_text_representation(row)
+                text_repr = create_text_representation(row, field_mapping)
                 # Prepare record with embedding and text representation
-                record = prepare_record(row, embeddings[idx], text_repr)
+                record = prepare_record(row, embeddings[idx], text_repr, field_mapping, embedding_column)
                 records.append(record)
             except Exception as e:
                 print(f"\nError preparing record at index {i + idx}: {e}")
@@ -256,7 +372,7 @@ def load_data():
                 chunk_size = 50
                 for j in range(0, len(records), chunk_size):
                     chunk = records[j:j+chunk_size]
-                    result = supabase.table("crohns_hospitalizations").insert(chunk).execute()
+                    result = supabase.table(table_name).insert(chunk).execute()
                     inserted_count += len(chunk)
             except Exception as e:
                 print(f"\nError inserting batch {i//BATCH_SIZE + 1}: {e}")
@@ -267,18 +383,74 @@ def load_data():
         time.sleep(0.1)
     
     print(f"\n✅ Completed!")
+    print(f"   Data type: {data_type}")
+    print(f"   Table: {table_name}")
     print(f"   Inserted: {inserted_count} records")
     print(f"   Failed: {failed_count} records")
     print(f"   Total processed: {total_records} records")
 
 
-if __name__ == "__main__":
+def main():
+    """Main entry point with command-line argument parsing."""
+    parser = argparse.ArgumentParser(
+        description='Load Crohn\'s disease CSV data into Supabase with vector embeddings',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python load_data.py --data-type hospitalizations
+  python load_data.py --data-type outpatients --clear-table
+  python load_data.py --data-type outpatients_drug_distribution
+  python load_data.py --data-type out_specialty
+  python load_data.py --data-type ans_hospitalizations
+
+Available data types:
+  - hospitalizations
+  - outpatients
+  - outpatients_drug_distribution
+  - out_specialty
+  - ans_hospitalizations
+        """
+    )
+    
+    parser.add_argument(
+        '--data-type',
+        type=str,
+        required=True,
+        choices=list(DATA_TYPE_CONFIGS.keys()),
+        help='Type of data to load'
+    )
+    
+    parser.add_argument(
+        '--clear-table',
+        action='store_true',
+        help='Clear the table before inserting new data (skips confirmation prompt)'
+    )
+    
+    parser.add_argument(
+        '--list-types',
+        action='store_true',
+        help='List all available data types and exit'
+    )
+    
+    args = parser.parse_args()
+    
+    if args.list_types:
+        print("Available data types:")
+        for data_type, config in DATA_TYPE_CONFIGS.items():
+            print(f"  - {data_type}: {config['table_name']} ({config['csv_file']})")
+        return
+    
     try:
-        load_data()
+        load_data(args.data_type, clear_table=args.clear_table)
     except KeyboardInterrupt:
         print("\n\n⚠️  Process interrupted by user")
         sys.exit(1)
     except Exception as e:
         print(f"\n❌ Error: {e}")
+        import traceback
+        traceback.print_exc()
         sys.exit(1)
 
+
+if __name__ == "__main__":
+    main()

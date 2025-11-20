@@ -36,6 +36,7 @@ async def main(message: cl.Message):
     # Always route to Supabase for now (for testing)
     print("🔄 Routing to Supabase handler...")
     chat_history = cl.chat_context.to_openai()
+    # await handle_message(message)
     await handle_supabase_query(message.content, chat_history)
 
 
