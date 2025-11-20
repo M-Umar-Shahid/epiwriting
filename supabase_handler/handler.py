@@ -10,7 +10,8 @@ from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
 from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
-from utils.message_utils import build_system_message, build_user_message, manage_token_budget
+from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
+from utils.prompts import get_base_system_prompt
 
 
 async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.Message = None):
@@ -24,13 +25,12 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
     """
     try:
         if loading_msg is None:
-            loading_msg = cl.Message(content="🔍 Analyzing query...")
+            loading_msg = cl.Message(content="🤖 Analyzing your question...")
             await loading_msg.send()
             print("✅ Created loading message")
         
         # Step 1: Analyze query to decide between SQL and semantic search
         print("📊 Step 1: Analyzing query type...")
-        loading_msg.content = "🤔 Determining query type..."
         await loading_msg.update()
         
         query_type = await analyze_query_type(query)
@@ -42,7 +42,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         # Step 2: Execute appropriate query
         if query_type == "sql":
             print("📊 Step 2: Executing SQL query...")
-            loading_msg.content = "📊 Executing SQL query..."
+            loading_msg.content = "🔍 Searching database records..."
             await loading_msg.update()
             results = await execute_sql_query(query)
             print(f"✅ SQL query executed. Results: {len(results)} records")
@@ -55,62 +55,66 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
                 if is_aggregate:
                     # Handle aggregate results - send to GPT with query
                     print("📊 Step 2.5: Processing aggregate results...")
-                    loading_msg.content = "🧠 Analyzing aggregate results..."
+                    loading_msg.content = "🤖 Generating insights from data..."
                     await loading_msg.update()
                     
                     # Format aggregate results for GPT
                     aggregate_text = format_aggregate_results(results)
                     
-                    # Generate narrative from aggregate results
-                    narrative = await generate_aggregate_narrative(
+                    # Generate narrative from aggregate results (streaming)
+                    narrative_generated = await generate_aggregate_narrative(
                         query=query,
                         aggregate_results=aggregate_text
                     )
                     
-                    # Display narrative first
-                    if narrative:
-                        await cl.Message(content=narrative).send()
-                        narrative_generated = True
+                    if narrative_generated:
                         print("✅ Aggregate narrative generated and displayed")
                 else:
                     # Regular results - extract insights and generate narrative
                     print("🧠 Step 2.5: Generating hybrid response (summary + narrative)...")
-                    loading_msg.content = "🧠 Analyzing data and generating insights..."
+                    loading_msg.content = "🤖 Analyzing patterns and generating insights..."
                     await loading_msg.update()
                     
-                    # Extract insights from records
-                    insights = extract_insights_from_records(results)
-                    
-                    # Get top K records for context (limit to avoid token overflow)
-                    TOP_K_FOR_LLM = 1000
-                    top_records = results[:TOP_K_FOR_LLM]
-                    
-                    # Generate narrative response using GPT
-                    narrative = await generate_hybrid_narrative(
-                        query=query,
-                        insights=insights,
-                        top_records=top_records,
-                        total_records=len(results)
-                    )
-                    
-                    # Display narrative first
-                    if narrative:
-                        await cl.Message(content=narrative).send()
-                        narrative_generated = True
-                        print("✅ Narrative response generated and displayed")
+                    try:
+                        # Extract insights from records
+                        insights = extract_insights_from_records(results)
+                        print(f"✅ Insights extracted: {len(insights)} characters")
+                        
+                        # Get top K records for context (limit to avoid token overflow)
+                        TOP_K_FOR_LLM = 1000
+                        top_records = results[:TOP_K_FOR_LLM]
+                        
+                        # Generate narrative response using GPT (streaming)
+                        print("📝 Calling GPT to generate narrative...")
+                        narrative_generated = await generate_hybrid_narrative(
+                            query=query,
+                            insights=insights,
+                            top_records=top_records,
+                            total_records=len(results)
+                        )
+                        
+                        if narrative_generated:
+                            print("✅ Narrative response generated and displayed")
+                        else:
+                            print("⚠️  Narrative generation failed - no narrative to display")
+                    except Exception as e:
+                        print(f"❌ Error in narrative generation flow: {e}")
+                        import traceback
+                        traceback.print_exc()
+                        # Continue to display dataframe even if narrative fails
         elif query_type == "semantic_records":
             print("🔎 Step 2: Executing semantic search...")
-            loading_msg.content = "🔎 Performing semantic search..."
+            loading_msg.content = "🔍 Finding similar records..."
             await loading_msg.update()
             results = await execute_semantic_search(
                 query, 
-                top_k=100,
+                top_k=1000,
                 return_text=False
             )
             print(f"✅ Semantic search executed. Results: {len(results)} records")
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
-            loading_msg.content = "📖 Retrieving text context..."
+            loading_msg.content = "🔍 Gathering relevant context..."
             await loading_msg.update()
 
             results = await execute_semantic_search(
@@ -120,48 +124,52 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
                 text_column="text_representation"
             )
 
-            # If no text was found, fall back
-            if not results:
-                loading_msg.content = "💭 No text found, generating helpful explanation..."
-                await loading_msg.update()
-
-                system_prompt = "You are a helpful assistant..."
-                messages = [
-                    build_system_message(system_prompt),
-                    build_user_message(f"User query: {query}\n\nNo text context was found.")
-                ]
-
-                openai_service = get_openai_service()
-                msg = cl.Message(content="")
-
-                stream = await openai_service.stream_chat_completion(
-                    messages=messages,
-                    model="gpt-4o-mini",
-                    temperature=0.1
-                )
-
-                async for part in stream:
-                    if token := part.choices[0].delta.content or "":
-                        await msg.stream_token(token)
-
-                await msg.update()
-                return
-
-            # 🧠 NEW: Generate AI-written answer using the text context
+            # 🧠 Generate AI-written answer using the text context
             print("🧠 Step 3: Generating LLM summary...")
-            loading_msg.content = "🧠 Summarizing context..."
+            loading_msg.content = "🤖 Generating response..."
             await loading_msg.update()
 
-            context = "\n\n".join([r["text"] for r in results])
+            # Format chat history
+            history_text = format_chat_history(chat_history, exclude_last=True) if chat_history else ""
+            
+            # Get current date for context
+            from datetime import datetime
+            current_date = datetime.now()
+            current_year = current_date.year
+            
+            # Extract context from results (if any)
+            if results:
+                context = "\n\n".join([r["text"] for r in results])
+            else:
+                context = "No context was found in the database."
+            
+            # Build system prompt with base prompt, date context, and formatted sections
+            base_prompt = get_base_system_prompt()
+            system_prompt = f"""{base_prompt}
 
-            system_prompt = """
-        You are a medical data assistant. Use the provided text context
-        to summarize insights, answer questions, and provide explanations.
-        """
+CURRENT DATE CONTEXT:
+- Current date: {current_date.strftime('%Y-%m-%d')}
+- Current year: {current_year}
+- When user mentions "last year" or "last years", calculate from current year backwards
+- Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
+
+Chat history:
+{history_text if history_text else "No previous conversation history."}
+
+Current user query: {query}
+
+Context from RAG:
+**IMPORTANT: The following records are provided FOR CONTEXT ONLY, display them if the query demands it else dont.**
+- **Dataset**: EW Hospitalizations (Hospitalization dataset only)
+- **Disease**: Crohn's disease
+- **Purpose**: Use these records to understand patterns, trends, and data structure to inform your response
+
+{context}
+"""
 
             messages = [
                 build_system_message(system_prompt),
-                build_user_message(f"User query: {query}\n\nContext:\n{context}")
+                build_user_message(query)
             ]
 
             openai_service = get_openai_service()
@@ -169,9 +177,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
 
             stream = await openai_service.stream_chat_completion(
                 messages=messages,
-                model="gpt-4o-mini",
-                temperature=0.2,
-                max_completion_tokens=800
+                model="gpt-5-nano"
             )
 
             async for part in stream:
@@ -186,7 +192,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
         if not results:
             print("⚠️  No results found, generating empty response message")
-            loading_msg.content = "💭 Generating response..."
+            loading_msg.content = "🤖 Preparing response..."
             await loading_msg.update()
             
             system_prompt = """You are a helpful assistant that provides information about Crohn's disease hospitalization data.
@@ -202,9 +208,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             
             stream = await openai_service.stream_chat_completion(
                 messages=messages,
-                model="gpt-4o-mini",
-                temperature=0.1,
-                max_completion_tokens=1000
+                model="gpt-5-nano"
             )
             
             first_token = True
@@ -232,6 +236,10 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
                 
                 # Create pandas DataFrame
                 df = pd.DataFrame(display_results)
+                
+                # Capitalize state column values if it exists
+                if "state" in df.columns:
+                    df["state"] = df["state"].astype(str).str.upper()
                 
                 # Send dataframe using EXACT Chainlit template
                 # The "No cloud storage" warning might be preventing display
@@ -482,16 +490,16 @@ def format_aggregate_results(results: List[Dict[str, Any]]) -> str:
 async def generate_aggregate_narrative(
     query: str,
     aggregate_results: str
-) -> str:
+) -> bool:
     """
-    Generate a narrative response using GPT based on aggregate query results.
+    Generate and stream a narrative response using GPT based on aggregate query results.
     
     Args:
         query: Original user query
         aggregate_results: Formatted aggregate results text
         
     Returns:
-        Narrative response string
+        True if narrative was successfully generated and displayed, False otherwise
     """
     openai_service = get_openai_service()
     
@@ -516,21 +524,29 @@ Generate a narrative response that directly answers the user's query using these
             build_user_message(user_message)
         ]
         
-        response = await openai_service.client.chat.completions.create(
-            model="gpt-4o-mini",
+        # Create message for streaming
+        msg = cl.Message(content="")
+        
+        # Stream the response
+        stream = await openai_service.stream_chat_completion(
             messages=messages,
+            model="gpt-5-nano",
             temperature=0.2,
-            max_tokens=5000
+            max_completion_tokens=5000
         )
         
-        narrative = response.choices[0].message.content
-        return narrative.strip()
+        async for part in stream:
+            if token := part.choices[0].delta.content or "":
+                await msg.stream_token(token)
+        
+        await msg.update()
+        return True
         
     except Exception as e:
         print(f"❌ Error generating aggregate narrative: {e}")
         import traceback
         traceback.print_exc()
-        return None
+        return False
 
 
 async def generate_hybrid_narrative(
@@ -538,9 +554,9 @@ async def generate_hybrid_narrative(
     insights: str,
     top_records: List[Dict[str, Any]],
     total_records: int
-) -> str:
+) -> bool:
     """
-    Generate a narrative response using GPT based on insights and top records.
+    Generate and stream a narrative response using GPT based on insights and top records.
     
     Args:
         query: Original user query
@@ -549,7 +565,7 @@ async def generate_hybrid_narrative(
         total_records: Total number of records found
         
     Returns:
-        Narrative response string
+        True if narrative was successfully generated and displayed, False otherwise
     """
     openai_service = get_openai_service()
     
@@ -580,21 +596,30 @@ Generate a narrative response that explains what the data shows and answers the 
             build_user_message(user_message)
         ]
         
-        response = await openai_service.client.chat.completions.create(
-            model="gpt-4o-mini",
+        print(f"📤 Sending request to GPT-5-nano (insights: {len(insights)} chars, records: {len(top_records)})")
+        
+        # Create message for streaming
+        msg = cl.Message(content="")
+        
+        # Stream the response
+        stream = await openai_service.stream_chat_completion(
             messages=messages,
-            temperature=0.2,
-            max_tokens=5000
+            model="gpt-5-nano",
         )
         
-        narrative = response.choices[0].message.content
-        return narrative.strip()
+        async for part in stream:
+            if token := part.choices[0].delta.content or "":
+                await msg.stream_token(token)
+        
+        await msg.update()
+        print("✅ Narrative streamed and displayed")
+        return True
         
     except Exception as e:
         print(f"❌ Error generating narrative: {e}")
         import traceback
         traceback.print_exc()
-        return None
+        return False
 
 
 def format_record_list(results: List[Dict[str, Any]]) -> str:

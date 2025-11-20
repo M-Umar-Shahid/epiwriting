@@ -147,8 +147,14 @@ async def execute_sql_query(query_text: str) -> List[Dict[str, Any]]:
     Returns:
         List of records from the database
     """
+    from datetime import datetime
+    
     client = SupabaseService.get_client()
     openai_service = get_openai_service()
+    
+    # Get current date for relative date queries
+    current_date = datetime.now()
+    current_year = current_date.year
     
     # Use GPT to generate Supabase query filters
     schema = """Table: crohns_hospitalizations
@@ -202,7 +208,17 @@ Columns:
 
 {brazilian_states_mapping}
 
+CURRENT DATE CONTEXT:
+- Current date: {current_date.strftime('%Y-%m-%d')}
+- Current year: {current_year}
+- NOTE : Keep the current year and date in mind when extracting year ranges for filters
+
 User query: "{query_text}"
+
+CRITICAL: Distinguish between asking for RECORDS vs asking for AGGREGATIONS:
+- "give me records", "show me records", "all records", "list records" = NO aggregation (needed: false)
+- "what is the average", "calculate the sum", "total number", "how many" = YES aggregation (needed: true)
+- Just mentioning a column name (e.g., "avg_hosp_amount") does NOT mean aggregation - it means they want records with that column
 
 Return a JSON object with filters and aggregation instructions:
 {{
@@ -223,15 +239,23 @@ Return a JSON object with filters and aggregation instructions:
 }}
 
 AGGREGATION RULES:
-- If user asks for "count", "total", "sum", "average", "avg", "number of", "how many", set "aggregations.needed" to true
+- ONLY set "aggregations.needed" to true if the user explicitly asks for aggregated statistics like:
+  * "what is the average of...", "calculate the sum of...", "total number of...", "how many...", "count of..."
+  * "average hospitalization", "total patients", "sum of deaths"
+  * "record count", "number of records" (when asking for count, not the records themselves)
+- DO NOT set "aggregations.needed" to true if the user asks for:
+  * "give me records", "show me records", "all records", "list records", "get records"
+  * "give me [column_name] records" (e.g., "give me avg_hosp_amount records" = individual records with that column)
+  * "records from...", "data from...", "information from..."
+  * Just mentioning a column name (like "avg_hosp_amount") does NOT mean aggregation - it means they want records with that column
 - "group_by": List of fields to group by (e.g., ["state"], ["year"], ["state", "year"])
 - "metrics": Array of metric objects with:
   - "field": column name (hospitalizations, patients, deaths, readmissions, avg_age, avg_stay, etc.)
   - "function": "sum", "avg", "count", "min", "max"
-- If user asks for "record count" or "number of records", use count aggregation
+- If user asks for "record count" or "number of records" (as a statistic), use count aggregation
 - If user asks for "total hospitalizations" or "sum of hospitalizations", use sum on hospitalizations
-- If user asks for "average hospitalization", use avg on hospitalizations
-- If no aggregations needed, set "aggregations.needed" to false
+- If user asks for "average hospitalization" (as a statistic), use avg on hospitalizations
+- If user asks for "records" or "all records" or "give me records", set "aggregations.needed" to false
 
 CRITICAL RULES:
 1. STATE FILTERING:
@@ -244,6 +268,10 @@ CRITICAL RULES:
 
 2. YEAR FILTERING:
    - Extract year ranges from phrases like "last 4 years", "past 3 years", "2020-2023", etc.
+   - IMPORTANT: Use the CURRENT YEAR ({current_year}) provided above to calculate relative dates
+   - "last N years" means: from (current_year - N + 1) to current_year (inclusive)
+   - "past N years" means: from (current_year - N + 1) to current_year (inclusive)
+   - "last year" means: current_year - 1
    - Use {{"gte": min_year, "lte": max_year}} for ranges
    - Use a single integer for a specific year
    - If no year is mentioned, set "year" to null
@@ -257,15 +285,15 @@ CRITICAL RULES:
    - Only set "limit" if the user explicitly asks for a specific number of results
    - Otherwise, set "limit" to null to fetch all matching records
 
-Examples:
+Examples (assuming current year is {current_year}):
 - "What are the hospitalization numbers in São Paulo and Rio de Janeiro for the last 4 years?"
-  -> {{"state": ["sp", "rj"], "year": {{"gte": 2020, "lte": 2023}}, "limit": null}}
+  -> {{"state": ["sp", "rj"], "year": {{"gte": {current_year - 3}, "lte": {current_year}}}, "limit": null}}
 
 - "Hospitalisation records from sao Paulo and rio de janeiro in past 4 years"
-  -> {{"state": ["sp", "rj"], "year": {{"gte": 2020, "lte": 2023}}, "limit": null}}
+  -> {{"state": ["sp", "rj"], "year": {{"gte": {current_year - 3}, "lte": {current_year}}}, "limit": null}}
 
 - "What are the hospitalization numbers in SP and RJ for the last 4 years"
-  -> {{"state": ["sp", "rj"], "year": {{"gte": 2020, "lte": 2023}}, "limit": null}}
+  -> {{"state": ["sp", "rj"], "year": {{"gte": {current_year - 3}, "lte": {current_year}}}, "limit": null}}
 
 - "Show me data for São Paulo in 2023"
   -> {{"state": "sp", "year": {{"gte": 2023, "lte": 2023}}, "limit": null}}
@@ -276,10 +304,16 @@ Examples:
 - "All records from Minas Gerais"
   -> {{"state": "mg", "limit": null, "aggregations": {{"needed": false}}}}
 
+- "give me the avg_hosp_amount records only from 2016. Give me all the records"
+  -> {{"year": {{"gte": 2016, "lte": 2016}}, "limit": null, "aggregations": {{"needed": false}}}}
+
+- "show me records with avg_hosp_amount from 2016"
+  -> {{"year": {{"gte": 2016, "lte": 2016}}, "limit": null, "aggregations": {{"needed": false}}}}
+
 - "record count"
   -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "id", "function": "count"}}]}}}}
 
-- "average hospitalization"
+- "what is the average hospitalization"
   -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "avg"}}]}}}}
 
 - "number of hospitalizations"
