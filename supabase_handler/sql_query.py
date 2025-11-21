@@ -463,10 +463,17 @@ Examples (assuming current year is {current_year}):
                 # Supabase PostgREST has a default max limit of 1000 records per request
                 # We need to paginate to get all records
                 BATCH_SIZE = 1000
+                MAX_RECORDS = 10000  # Maximum total records to fetch
                 results = []
                 offset = 0
                 
                 while True:
+                    # Check if we've reached the maximum record limit
+                    if len(results) >= MAX_RECORDS:
+                        print(f"  ⚠️  Reached maximum record limit ({MAX_RECORDS}). Stopping pagination.")
+                        results = results[:MAX_RECORDS]
+                        break
+                    
                     # Build query for this batch
                     batch_query = client.table(table_name).select("*")
                     
@@ -496,8 +503,12 @@ Examples (assuming current year is {current_year}):
                     if filters.get("month"):
                         batch_query = batch_query.eq("month", filters["month"])
                     
+                    # Calculate how many records we can still fetch in this batch
+                    remaining_slots = MAX_RECORDS - len(results)
+                    current_batch_size = min(BATCH_SIZE, remaining_slots)
+                    
                     # Apply pagination
-                    batch_query = batch_query.range(offset, offset + BATCH_SIZE - 1)
+                    batch_query = batch_query.range(offset, offset + current_batch_size - 1)
                     
                     # Execute batch query
                     batch_response = batch_query.execute()
@@ -509,8 +520,13 @@ Examples (assuming current year is {current_year}):
                     
                     results.extend(batch_results)
                     
+                    # If we've reached the max limit, stop
+                    if len(results) >= MAX_RECORDS:
+                        results = results[:MAX_RECORDS]
+                        break
+                    
                     # If we got fewer records than the batch size, we've reached the end
-                    if len(batch_results) < BATCH_SIZE:
+                    if len(batch_results) < current_batch_size:
                         break
                     
                     # Check if we've reached the user-specified limit
@@ -518,7 +534,7 @@ Examples (assuming current year is {current_year}):
                         results = results[:limit]
                         break
                     
-                    offset += BATCH_SIZE
+                    offset += current_batch_size
                 
             else:
                 # Single query execution (limit <= 1000)

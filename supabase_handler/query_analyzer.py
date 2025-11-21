@@ -124,18 +124,36 @@ CRITICAL TABLE SELECTION RULES:
      - If query mentions outpatient context → use "outpatients" table
      - If completely ambiguous → return ALL tables and let the system search
 
-QUERY TYPE RULES:
+QUERY TYPE RULES - CRITICAL:
 
-Use "sql" when:
-- The user wants exact numbers, statistics, filtering, or data ranges.
-- The query references state names, years, months, or wants raw records.
-- The user asks for aggregations: "count", "total", "sum", "average", "avg", "number of", "how many".
-- Examples: "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions".
-
+Use "sql" ONLY when:
+- The user wants to DISPLAY records (raw data rows)
+- The user wants CALCULATIONS: "count", "total", "sum", "average", "avg", "number of", "how many"
+- The user wants FILTERING: by state, year, month, region, etc.
+- The user wants AGGREGATIONS: statistics, totals, averages, counts
+- Examples: "show me records", "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions", "records from São Paulo", "data from 2020"
 
 Use "semantic_text" when:
-- The user wants: explanations, case studies, summaries, conceptual details, comparisons, insights.
-- The LLM must read text content from the DB to generate an answer.
+- The user asks for: "studies", "research", "case studies", "case study", "study", "studies regarding", "research on"
+- The user wants: explanations, summaries, conceptual details, comparisons, insights, analysis
+- The user wants to UNDERSTAND or LEARN about something (not just get raw data)
+- The user asks questions like: "what are the studies", "give me studies", "show me research", "tell me about"
+- The LLM must read text content from the DB to generate an answer
+- Examples: "can you give me the studies regarding outpatients", "show me case studies", "what research exists", "studies on hospitalizations"
+
+IMPORTANT: Even if a table name is mentioned (e.g., "studies regarding outpatients"), if the query asks for "studies" or "research", it MUST use "semantic_text", NOT "sql".
+
+EXAMPLES:
+- "can you give me the studies regarding outpatients" → semantic_text (asks for studies)
+- "show me case studies" → semantic_text (asks for case studies)
+- "studies on hospitalizations" → semantic_text (asks for studies)
+- "research on outpatients" → semantic_text (asks for research)
+- "give me records from outpatients" → sql (asks for records)
+- "show me outpatients data" → sql (asks for data/records)
+- "number of outpatients" → sql (asks for count/aggregation)
+- "count of outpatients in São Paulo" → sql (asks for count with filter)
+- "what are the studies" → semantic_text (asks for studies)
+- "tell me about outpatients" → semantic_text (asks for explanation/understanding)
 
 Return ONLY JSON like:
 {{
