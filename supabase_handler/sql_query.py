@@ -137,12 +137,18 @@ def ensure_lowercase(value: Union[str, List[str], None]) -> Union[str, List[str]
     return value
 
 
-async def execute_sql_query(query_text: str) -> List[Dict[str, Any]]:
+async def execute_sql_query(
+    query_text: str,
+    selected_tables: List[str] = None,
+    available_tables: List[Dict[str, Any]] = None
+) -> List[Dict[str, Any]]:
     """
-    Execute SQL query on crohns_hospitalizations table using GPT to generate query
+    Execute SQL query on selected tables using GPT to generate query
     
     Args:
         query_text: User's query text (used to generate SQL)
+        selected_tables: List of table names to query (e.g., ["crohns_hospitalizations"])
+        available_tables: List of table info dicts with schema information
         
     Returns:
         List of records from the database
@@ -152,26 +158,40 @@ async def execute_sql_query(query_text: str) -> List[Dict[str, Any]]:
     client = SupabaseService.get_client()
     openai_service = get_openai_service()
     
+    # Default to single table if not provided (backward compatibility)
+    if selected_tables is None or not selected_tables:
+        selected_tables = ["crohns_hospitalizations"]
+    
     # Get current date for relative date queries
     current_date = datetime.now()
     current_year = current_date.year
     
-    # Use GPT to generate Supabase query filters
-    schema = """Table: crohns_hospitalizations
+    # Build schema information for all selected tables
+    schema_sections = []
+    table_info_map = {}
+    
+    if available_tables:
+        # Create a map of table_name -> table_info
+        table_info_map = {t["table_name"]: t for t in available_tables}
+    
+    for table_name in selected_tables:
+        table_info = table_info_map.get(table_name, {})
+        columns = table_info.get("columns", [])
+        description = table_info.get("description", "")
+        
+        if columns:
+            columns_str = "\n".join([f"- {col}" for col in columns])
+            schema_sections.append(f"""Table: {table_name}
+{description}
 Columns:
-- year (INT)
-- month (TEXT)
-- region (TEXT)
-- state (TEXT)
-- main_procedure (TEXT)
-- hospitalizations (INT)
-- patients (INT)
-- avg_age (FLOAT)
-- avg_stay (FLOAT)
-- avg_hosp_amount (FLOAT)
-- avg_icu_amount (FLOAT)
-- deaths (FLOAT)
-- readmissions (INT)"""
+{columns_str}""")
+        else:
+            # Fallback: use basic schema if columns not available
+            schema_sections.append(f"""Table: {table_name}
+{description}
+Columns: (columns will be discovered at query time)""")
+    
+    schema = "\n\n".join(schema_sections)
     
     brazilian_states_mapping = """BRAZILIAN STATE MAPPINGS (use lowercase 2-letter abbreviations):
 - São Paulo / Sao Paulo → "sp"
@@ -343,173 +363,194 @@ Examples (assuming current year is {current_year}):
         
         filters = json.loads(response.choices[0].message.content)
         
-        # Build query using Supabase query builder
-        query = client.table("crohns_hospitalizations").select("*")
+        # Query multiple tables and combine results
+        all_results = []
         
-        # Track query parameters for printing
-        query_params = {
-            "table": "crohns_hospitalizations",
-            "select": "*",
-            "filters": []
-        }
-        
-        # Apply filters from GPT response
-        # All filtering logic is handled by GPT - we just apply what it returns
-        
-        if filters.get("state"):
-            # Ensure lowercase (GPT should return lowercase, but normalize just in case)
-            state_value = ensure_lowercase(filters["state"])
+        for table_name in selected_tables:
+            print(f"\n📊 Querying table: {table_name}")
             
-            # Handle multiple states (array)
-            if isinstance(state_value, list):
-                query = query.in_("state", state_value)
-                query_params["filters"].append(f"state IN {state_value}")
-            elif state_value:
-                query = query.eq("state", state_value)
-                query_params["filters"].append(f"state = '{state_value}'")
-        
-        if filters.get("region"):
-            query = query.eq("region", filters["region"])
-            query_params["filters"].append(f"region = '{filters['region']}'")
-        
-        if filters.get("year"):
-            year_filter = filters["year"]
-            if isinstance(year_filter, dict):
-                if "gte" in year_filter:
-                    query = query.gte("year", year_filter["gte"])
-                    query_params["filters"].append(f"year >= {year_filter['gte']}")
-                if "lte" in year_filter:
-                    query = query.lte("year", year_filter["lte"])
-                    query_params["filters"].append(f"year <= {year_filter['lte']}")
-            elif isinstance(year_filter, int):
-                query = query.eq("year", year_filter)
-                query_params["filters"].append(f"year = {year_filter}")
-        
-        if filters.get("month"):
-            query = query.eq("month", filters["month"])
-            query_params["filters"].append(f"month = '{filters['month']}'")
-        
-        # Check if aggregations are needed
-        aggregations = filters.get("aggregations", {})
-        needs_aggregation = aggregations.get("needed", False)
-        
-        # If aggregations are needed, we'll compute them after fetching records
-        if needs_aggregation:
-            query_params["aggregations"] = aggregations
-            print(f"  Aggregations: {aggregations}")
-        
-        # Print the query being executed
-        print("\n" + "="*80)
-        print("📋 EXECUTING QUERY:")
-        print("="*80)
-        print(f"  Table: {query_params['table']}")
-        print(f"  Select: {query_params['select']}")
-        if query_params["filters"]:
-            print(f"  Filters:")
-            for filter_item in query_params["filters"]:
-                print(f"    - {filter_item}")
-        else:
-            print(f"  Filters: None (fetching all records)")
-        
-        # Remove limit to get all records, or set a very high limit
-        # Check if user wants all records or if there's a specific limit in the query
-        limit = filters.get("limit")
-        use_pagination = False
-        if limit is not None and isinstance(limit, int) and limit > 0 and limit <= 1000:
-            # User specified a reasonable limit that fits in one request
-            query = query.limit(limit)
-            query_params["limit"] = limit
-            print(f"  Limit: {limit} (user specified)")
-        elif limit is not None and isinstance(limit, int) and limit > 1000:
-            # User specified a limit > 1000, need pagination
-            query_params["limit"] = f"{limit} (will use pagination)"
-            use_pagination = True
-            print(f"  Limit: {limit} (user specified, will use pagination)")
-        else:
-            # No limit specified or null - get all records using pagination
-            query_params["limit"] = "All records (using pagination)"
-            use_pagination = True
-            print(f"  Limit: None (fetching all matching records using pagination)")
-        print("="*80 + "\n")
-        
-        # Execute query with pagination if needed
-        if use_pagination:
-            # Supabase PostgREST has a default max limit of 1000 records per request
-            # We need to paginate to get all records
-            BATCH_SIZE = 1000
-            results = []
-            offset = 0
+            # Build query using Supabase query builder
+            query = client.table(table_name).select("*")
             
-            while True:
-                # Build query for this batch
-                batch_query = client.table("crohns_hospitalizations").select("*")
+            # Track query parameters for printing
+            query_params = {
+                "table": table_name,
+                "select": "*",
+                "filters": []
+            }
+            
+            # Apply filters from GPT response
+            # All filtering logic is handled by GPT - we just apply what it returns
+            
+            if filters.get("state"):
+                # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+                state_value = ensure_lowercase(filters["state"])
                 
-                # Reapply all filters from GPT response
-                if filters.get("state"):
-                    # Ensure lowercase (GPT should return lowercase, but normalize just in case)
-                    state_value = ensure_lowercase(filters["state"])
+                # Handle multiple states (array)
+                if isinstance(state_value, list):
+                    query = query.in_("state", state_value)
+                    query_params["filters"].append(f"state IN {state_value}")
+                elif state_value:
+                    query = query.eq("state", state_value)
+                    query_params["filters"].append(f"state = '{state_value}'")
+            
+            if filters.get("region"):
+                query = query.eq("region", filters["region"])
+                query_params["filters"].append(f"region = '{filters['region']}'")
+            
+            if filters.get("year"):
+                year_filter = filters["year"]
+                if isinstance(year_filter, dict):
+                    if "gte" in year_filter:
+                        query = query.gte("year", year_filter["gte"])
+                        query_params["filters"].append(f"year >= {year_filter['gte']}")
+                    if "lte" in year_filter:
+                        query = query.lte("year", year_filter["lte"])
+                        query_params["filters"].append(f"year <= {year_filter['lte']}")
+                elif isinstance(year_filter, int):
+                    query = query.eq("year", year_filter)
+                    query_params["filters"].append(f"year = {year_filter}")
+            
+            if filters.get("month"):
+                query = query.eq("month", filters["month"])
+                query_params["filters"].append(f"month = '{filters['month']}'")
+            
+            # Check if aggregations are needed
+            aggregations = filters.get("aggregations", {})
+            needs_aggregation = aggregations.get("needed", False)
+            
+            # If aggregations are needed, we'll compute them after fetching records
+            if needs_aggregation:
+                query_params["aggregations"] = aggregations
+                print(f"  Aggregations: {aggregations}")
+            
+            # Print the query being executed
+            print("\n" + "="*80)
+            print("📋 EXECUTING QUERY:")
+            print("="*80)
+            print(f"  Table: {query_params['table']}")
+            print(f"  Select: {query_params['select']}")
+            if query_params["filters"]:
+                print(f"  Filters:")
+                for filter_item in query_params["filters"]:
+                    print(f"    - {filter_item}")
+            else:
+                print(f"  Filters: None (fetching all records)")
+            
+            # Remove limit to get all records, or set a very high limit
+            # Check if user wants all records or if there's a specific limit in the query
+            limit = filters.get("limit")
+            use_pagination = False
+            if limit is not None and isinstance(limit, int) and limit > 0 and limit <= 1000:
+                # User specified a reasonable limit that fits in one request
+                query = query.limit(limit)
+                query_params["limit"] = limit
+                print(f"  Limit: {limit} (user specified)")
+            elif limit is not None and isinstance(limit, int) and limit > 1000:
+                # User specified a limit > 1000, need pagination
+                query_params["limit"] = f"{limit} (will use pagination)"
+                use_pagination = True
+                print(f"  Limit: {limit} (user specified, will use pagination)")
+            else:
+                # No limit specified or null - get all records using pagination
+                query_params["limit"] = "All records (using pagination)"
+                use_pagination = True
+                print(f"  Limit: None (fetching all matching records using pagination)")
+            print("="*80 + "\n")
+            
+            # Execute query with pagination if needed
+            if use_pagination:
+                # Supabase PostgREST has a default max limit of 1000 records per request
+                # We need to paginate to get all records
+                BATCH_SIZE = 1000
+                results = []
+                offset = 0
+                
+                while True:
+                    # Build query for this batch
+                    batch_query = client.table(table_name).select("*")
                     
-                    if isinstance(state_value, list):
-                        batch_query = batch_query.in_("state", state_value)
-                    elif state_value:
-                        batch_query = batch_query.eq("state", state_value)
+                    # Reapply all filters from GPT response
+                    if filters.get("state"):
+                        # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+                        state_value = ensure_lowercase(filters["state"])
+                        
+                        if isinstance(state_value, list):
+                            batch_query = batch_query.in_("state", state_value)
+                        elif state_value:
+                            batch_query = batch_query.eq("state", state_value)
+                    
+                    if filters.get("region"):
+                        batch_query = batch_query.eq("region", filters["region"])
+                    
+                    if filters.get("year"):
+                        year_filter = filters["year"]
+                        if isinstance(year_filter, dict):
+                            if "gte" in year_filter:
+                                batch_query = batch_query.gte("year", year_filter["gte"])
+                            if "lte" in year_filter:
+                                batch_query = batch_query.lte("year", year_filter["lte"])
+                        elif isinstance(year_filter, int):
+                            batch_query = batch_query.eq("year", year_filter)
+                    
+                    if filters.get("month"):
+                        batch_query = batch_query.eq("month", filters["month"])
+                    
+                    # Apply pagination
+                    batch_query = batch_query.range(offset, offset + BATCH_SIZE - 1)
+                    
+                    # Execute batch query
+                    batch_response = batch_query.execute()
+                    batch_results = batch_response.data if batch_response.data else []
+                    
+                    if not batch_results:
+                        # No more records
+                        break
+                    
+                    results.extend(batch_results)
+                    
+                    # If we got fewer records than the batch size, we've reached the end
+                    if len(batch_results) < BATCH_SIZE:
+                        break
+                    
+                    # Check if we've reached the user-specified limit
+                    if limit is not None and isinstance(limit, int) and len(results) >= limit:
+                        results = results[:limit]
+                        break
+                    
+                    offset += BATCH_SIZE
                 
-                if filters.get("region"):
-                    batch_query = batch_query.eq("region", filters["region"])
-                
-                if filters.get("year"):
-                    year_filter = filters["year"]
-                    if isinstance(year_filter, dict):
-                        if "gte" in year_filter:
-                            batch_query = batch_query.gte("year", year_filter["gte"])
-                        if "lte" in year_filter:
-                            batch_query = batch_query.lte("year", year_filter["lte"])
-                    elif isinstance(year_filter, int):
-                        batch_query = batch_query.eq("year", year_filter)
-                
-                if filters.get("month"):
-                    batch_query = batch_query.eq("month", filters["month"])
-                
-                # Apply pagination
-                batch_query = batch_query.range(offset, offset + BATCH_SIZE - 1)
-                
-                # Execute batch query
-                batch_response = batch_query.execute()
-                batch_results = batch_response.data if batch_response.data else []
-                
-                if not batch_results:
-                    # No more records
-                    break
-                
-                results.extend(batch_results)
-                
-                # If we got fewer records than the batch size, we've reached the end
-                if len(batch_results) < BATCH_SIZE:
-                    break
-                
-                # Check if we've reached the user-specified limit
-                if limit is not None and isinstance(limit, int) and len(results) >= limit:
-                    results = results[:limit]
-                    break
-                
-                offset += BATCH_SIZE
+            else:
+                # Single query execution (limit <= 1000)
+                response = query.execute()
+                results = response.data if response.data else []
             
-        else:
-            # Single query execution (limit <= 1000)
-            response = query.execute()
-            results = response.data if response.data else []
+            # Add table name to each result for tracking
+            for result in results:
+                result["_table_name"] = table_name
+            
+            # If aggregations are needed, compute them per table
+            if needs_aggregation:
+                print(f"\n📊 Computing aggregations for {table_name}...")
+                aggregate_results = compute_aggregations(results, aggregations)
+                print(f"✅ Aggregations computed for {table_name}. Returning {len(aggregate_results)} aggregate rows")
+                # Mark as aggregate results and add table name
+                for result in aggregate_results:
+                    result["_is_aggregate"] = True
+                    result["_table_name"] = table_name
+                all_results.extend(aggregate_results)
+            else:
+                all_results.extend(results)
+            
+            print(f"✅ Table {table_name}: {len(results)} records retrieved")
         
-        # If aggregations are needed, compute them
+        # If aggregations were computed, return aggregated results
         if needs_aggregation:
-            print("\n📊 Computing aggregations...")
-            aggregate_results = compute_aggregations(results, aggregations)
-            print(f"✅ Aggregations computed. Returning {len(aggregate_results)} aggregate rows")
-            # Mark as aggregate results
-            for result in aggregate_results:
-                result["_is_aggregate"] = True
-            return aggregate_results
+            print(f"\n✅ Total aggregated results from {len(selected_tables)} table(s): {len(all_results)} rows")
+            return all_results
         
-        return results
+        print(f"\n✅ Total results from {len(selected_tables)} table(s): {len(all_results)} records")
+        return all_results
         
     except Exception as e:
         import traceback

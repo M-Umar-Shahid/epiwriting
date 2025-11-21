@@ -1,5 +1,5 @@
 -- RPC Function for Vector Similarity Search on crohns_outpatients
--- Uses Euclidean Distance (<->) for efficient database-level vector similarity search
+-- Uses Cosine Similarity (<=>) for efficient database-level vector similarity search
 -- Run this SQL in your Supabase SQL Editor
 
 CREATE OR REPLACE FUNCTION match_crohns_outpatients(
@@ -42,12 +42,13 @@ BEGIN
     ch.avg_age,
     ch.approved_value,
     ch.text_representation,
-    -- Convert Euclidean distance to similarity score
-    -- Using 1 / (1 + distance) to convert distance (lower is better) to similarity (higher is better)
-    1.0 / (1.0 + (ch.procedure_embedding <-> query_embedding)) as similarity
+    -- Convert cosine distance to similarity score
+    -- Cosine distance (<=>) ranges from 0 (identical) to 2 (opposite)
+    -- Similarity = 1 - distance, so 1.0 = identical, -1.0 = opposite
+    1.0 - (ch.procedure_embedding <=> query_embedding) as similarity
   FROM crohns_outpatients ch
   WHERE ch.procedure_embedding IS NOT NULL
-  ORDER BY ch.procedure_embedding <-> query_embedding  -- <-> is Euclidean distance operator
+  ORDER BY ch.procedure_embedding <=> query_embedding  -- <=> is cosine distance operator
   LIMIT match_count;
 END;
 $$;

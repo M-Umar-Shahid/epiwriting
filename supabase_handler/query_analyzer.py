@@ -1,36 +1,62 @@
 """
-Query analyzer to decide between SQL and semantic search
+Query analyzer to decide between SQL and semantic search, and which tables to query
 """
 
 from services.openai import get_openai_service
-from typing import Literal
+from typing import Literal, List, Dict, Any, Optional
 from datetime import datetime
 import json
+from supabase_handler.table_discovery import discover_tables_for_disease
 
 
-async def analyze_query_type(query: str) -> Literal["sql", "semantic"]:
+async def analyze_query_type(
+    query: str, 
+    disease_name: str = "",
+    available_tables: Optional[List[Dict[str, Any]]] = None
+) -> tuple[Literal["sql", "semantic"], List[str]]:
     """
-    Use GPT to analyze query and decide between SQL query or semantic search
+    Use GPT to analyze query and decide between SQL query or semantic search, and which tables to query
     
     Args:
         query: User's query text
+        disease_name: Disease name from chat profile (e.g., "Crohn's Disease")
+        available_tables: Optional list of available tables. If None, will discover them.
         
     Returns:
-        "sql" for structured queries (specific filters, aggregations)
-        "semantic" for conceptual/exploratory queries (case studies, variations, patterns)
+        Tuple of (query_type, selected_tables):
+        - query_type: "sql" for structured queries, "semantic" for conceptual queries
+        - selected_tables: List of table names to query (e.g., ["crohns_hospitalizations"])
     """
     print("\n" + "-"*80)
     print("🔍 QUERY ANALYZER - START")
     print("-"*80)
     print(f"  Query: {query}")
+    print(f"  Disease: {disease_name}")
+    
+    # Discover tables if not provided
+    if available_tables is None:
+        available_tables = discover_tables_for_disease(disease_name)
+    
+    if not available_tables:
+        print("⚠️  No tables found for disease, defaulting to SQL with empty table list")
+        print("  This might mean:")
+        print("    - RPC functions (list_tables, list_columns) are not set up in Supabase")
+        print("    - Disease name doesn't match any table patterns")
+        print("    - Tables haven't been created yet")
+        print("-"*80 + "\n")
+        return "sql", []
+    
+    print(f"  Available tables ({len(available_tables)}):")
+    for table in available_tables:
+        print(f"    - {table['table_name']} ({table['schema_name']})")
     
     openai_service = get_openai_service()
     
     if not await openai_service.is_available():
-        print("⚠️  OpenAI service not available, defaulting to SQL")
+        print("⚠️  OpenAI service not available, defaulting to SQL with all tables")
         print("-"*80 + "\n")
-        # Default to SQL for safety
-        return "sql"
+        # Default to SQL with all tables
+        return "sql", [t["table_name"] for t in available_tables]
     
     print("  OpenAI service available, calling GPT for analysis...")
     
@@ -38,7 +64,16 @@ async def analyze_query_type(query: str) -> Literal["sql", "semantic"]:
     current_date = datetime.now()
     current_year = current_date.year
     
-    prompt = f"""Analyze the following user query about Crohn's disease hospitalization data and determine the best query method.
+    # Build table descriptions section
+    table_descriptions = []
+    for table in available_tables:
+        table_descriptions.append(f"- **{table['table_name']}**: {table['description']}")
+    
+    tables_section = "\n".join(table_descriptions) if table_descriptions else "No tables available."
+    
+    prompt = f"""Analyze the following user query and determine:
+1. The best query method (SQL vs semantic search)
+2. Which table(s) to query from
 
 CURRENT DATE CONTEXT:
 - Current date: {current_date.strftime('%Y-%m-%d')}
@@ -48,11 +83,48 @@ CURRENT DATE CONTEXT:
 
 Query: "{query}"
 
-The database has a table 'crohns_hospitalizations' with columns:
-- year, month, region, state, main_procedure
-- hospitalizations, patients, avg_age, avg_stay
-- avg_hosp_amount, avg_icu_amount, deaths, readmissions
-- procedure_embedding (vector for semantic search)
+AVAILABLE TABLES:
+{tables_section}
+
+CRITICAL TABLE SELECTION RULES:
+
+1. **When user mentions a SPECIFIC dataset name** (e.g., "EW Hospitalizations", "EW Treatment", "EW Outpatients", "EW ANS Hospitalizations"):
+   - Target ONLY that specific table
+   - Do NOT include other similar tables
+   - Example: "show me EW Hospitalizations data" → target ONLY "hospitalizations" table, NOT "ans_hospitalizations"
+
+2. **When query asks for COUNT VALUES** (e.g., "number of patients", "number of hospitalizations", "total procedures"):
+   - If multiple tables have the same column name (e.g., "patients" exists in multiple tables):
+     - Choose ONLY ONE table based on query context
+     - Prefer the most specific table mentioned in the query
+     - If query mentions "hospitalizations" → use "hospitalizations" table (NOT ans_hospitalizations unless specifically mentioned)
+     - If query mentions "ANS" or "ANS hospitalizations" → use "ans_hospitalizations" table
+     - If query mentions "outpatients" → use "outpatients" table
+     - If query mentions "drug" or "medication" → use "outpatients_drug_distribution" table
+     - If query mentions "specialty" → use "out_specialty" table
+
+3. **Differentiating Hospitalizations vs ANS Hospitalizations**:
+   - "hospitalizations" = Standard EW Hospitalizations dataset (PRIMARY hospitalization dataset)
+   - "ans_hospitalizations" = ANS (Agência Nacional de Saúde) Hospitalizations dataset (SEPARATE agency dataset)
+   - If query says "hospitalizations" without "ANS" → use "hospitalizations" table
+   - If query says "ANS hospitalizations" or "ANS" → use "ans_hospitalizations" table
+   - These are DIFFERENT datasets - do NOT mix them unless user explicitly asks for both
+
+4. **General query patterns**:
+   - If query mentions "hospitalizations", "admissions", "hospital stays", "inpatient" (without "ANS"): target "hospitalizations" table ONLY
+   - If query mentions "ANS hospitalizations" or "ANS": target "ans_hospitalizations" table ONLY
+   - If query mentions "outpatients", "outpatient", "consultations", "procedures": target "outpatients" or "out_specialty" tables
+   - If query mentions "treatment", "therapy", "medication", "drugs": target "outpatients_drug_distribution" table
+   - If query is generic (e.g., "show me data", "all records", "everything"): use ALL available tables
+   - If query doesn't specify dataset type: use ALL available tables for comprehensive results
+
+5. **For count queries with ambiguous context**:
+   - When user asks "how many patients" without specifying table:
+     - If query mentions hospitalization context → use "hospitalizations" table
+     - If query mentions outpatient context → use "outpatients" table
+     - If completely ambiguous → return ALL tables and let the system search
+
+QUERY TYPE RULES:
 
 Use "sql" when:
 - The user wants exact numbers, statistics, filtering, or data ranges.
@@ -60,8 +132,6 @@ Use "sql" when:
 - The user asks for aggregations: "count", "total", "sum", "average", "avg", "number of", "how many".
 - Examples: "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions".
 
-Use "semantic_records" when:
-- The user wants *similar procedures*, *related cases*, *semantic matches*, but still expects full database rows.
 
 Use "semantic_text" when:
 - The user wants: explanations, case studies, summaries, conceptual details, comparisons, insights.
@@ -69,7 +139,8 @@ Use "semantic_text" when:
 
 Return ONLY JSON like:
 {{
-  "query_type": "sql" | "semantic_records" | "semantic_text",
+  "query_type": "sql"  | "semantic_text",
+  "selected_tables": ["table_name1", "table_name2"] or ["all"] for all tables,
   "reasoning": "brief explanation"
 }}
 """
@@ -104,21 +175,37 @@ Return ONLY JSON like:
         result = json.loads(response.choices[0].message.content)
         query_type = result.get("query_type", "sql").lower()
         
-        if query_type not in ["sql", "semantic_records", "semantic_text"]:
+        if query_type not in ["sql" , "semantic_text"]:
             print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
             print("-"*80 + "\n")
-            return "sql"
+            return "sql", [t["table_name"] for t in available_tables]
+        
+        # Get selected tables
+        selected_tables_raw = result.get("selected_tables", [])
+        if selected_tables_raw == ["all"] or not selected_tables_raw:
+            # Use all available tables
+            selected_tables = [t["table_name"] for t in available_tables]
+        else:
+            # Validate that selected tables exist
+            available_table_names = [t["table_name"] for t in available_tables]
+            selected_tables = [t for t in selected_tables_raw if t in available_table_names]
+            if not selected_tables:
+                # Fallback to all tables if none match
+                print(f"⚠️  Warning: Selected tables {selected_tables_raw} not found, using all tables")
+                selected_tables = available_table_names
         
         reasoning = result.get('reasoning', 'No reasoning provided')
         print(f"✅ Query type: {query_type}")
+        print(f"   Selected tables: {selected_tables}")
         print(f"   Reasoning: {reasoning}")
         print("-"*80 + "\n")
-        return query_type
+        return query_type, selected_tables
         
     except Exception as e:
         print(f"❌ Error in query analysis: {e}")
         import traceback
         traceback.print_exc()
         print("-"*80 + "\n")
-        return "sql"  # Default to SQL for safety
+        # Default to SQL with all tables for safety
+        return "sql", [t["table_name"] for t in available_tables] if available_tables else []
 

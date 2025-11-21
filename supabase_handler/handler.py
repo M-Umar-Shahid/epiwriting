@@ -14,7 +14,12 @@ from utils.message_utils import build_system_message, build_user_message, manage
 from utils.prompts import get_base_system_prompt
 
 
-async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.Message = None):
+async def handle_supabase_query(
+    query: str, 
+    chat_history: list, 
+    loading_msg: cl.Message = None,
+    disease_name: str = ""
+):
     """
     Handle Supabase queries - routes to SQL or semantic search
     
@@ -22,6 +27,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         query: User's query text
         chat_history: Previous conversation history
         loading_msg: Optional existing loading message
+        disease_name: Disease name from chat profile (e.g., "Crohn's Disease")
     """
     try:
         if loading_msg is None:
@@ -29,12 +35,21 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             await loading_msg.send()
             print("✅ Created loading message")
         
-        # Step 1: Analyze query to decide between SQL and semantic search
-        print("📊 Step 1: Analyzing query type...")
+        # Step 1: Analyze query to decide between SQL and semantic search, and which tables to use
+        print("📊 Step 1: Analyzing query type and table selection...")
         await loading_msg.update()
         
-        query_type = await analyze_query_type(query)
+        # Discover available tables for this disease
+        from supabase_handler.table_discovery import discover_tables_for_disease
+        available_tables = discover_tables_for_disease(disease_name)
+        
+        query_type, selected_tables = await analyze_query_type(
+            query, 
+            disease_name=disease_name,
+            available_tables=available_tables
+        )
         print(f"✅ Query type determined: {query_type}")
+        print(f"✅ Selected tables: {selected_tables}")
         
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
@@ -44,7 +59,7 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             print("📊 Step 2: Executing SQL query...")
             loading_msg.content = "🔍 Searching database records..."
             await loading_msg.update()
-            results = await execute_sql_query(query)
+            results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
             print(f"✅ SQL query executed. Results: {len(results)} records")
             
             # Check if results are aggregate results
@@ -106,10 +121,25 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             print("🔎 Step 2: Executing semantic search...")
             loading_msg.content = "🔍 Finding similar records..."
             await loading_msg.update()
+            
+            # Get selected tables from query analyzer
+            # Note: query_type and selected_tables are returned from analyze_query_type
+            # We need to get them again or pass them through
+            # For now, we'll discover tables here if not already done
+            from supabase_handler.table_discovery import discover_tables_for_disease
+            if not available_tables:
+                available_tables = discover_tables_for_disease(disease_name)
+            
+            # Use all available tables for semantic search if no specific selection
+            # The query analyzer should have selected tables, but for semantic we might want all
+            semantic_tables = selected_tables if selected_tables else [t["table_name"] for t in available_tables]
+            
             results = await execute_semantic_search(
                 query, 
                 top_k=1000,
-                return_text=False
+                return_text=False,
+                selected_tables=semantic_tables,
+                available_tables=available_tables
             )
             print(f"✅ Semantic search executed. Results: {len(results)} records")
         elif query_type == "semantic_text":
@@ -117,11 +147,21 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             loading_msg.content = "🔍 Gathering relevant context..."
             await loading_msg.update()
 
+            # Get selected tables from query analyzer
+            from supabase_handler.table_discovery import discover_tables_for_disease
+            if not available_tables:
+                available_tables = discover_tables_for_disease(disease_name)
+            
+            # Use all available tables for semantic search if no specific selection
+            semantic_tables = selected_tables if selected_tables else [t["table_name"] for t in available_tables]
+
             results = await execute_semantic_search(
                 query, 
                 top_k=1000,
                 return_text=True,
-                text_column="text_representation"
+                text_column="text_representation",
+                selected_tables=semantic_tables,
+                available_tables=available_tables
             )
 
             # 🧠 Generate AI-written answer using the text context
@@ -143,6 +183,17 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
             else:
                 context = "No context was found in the database."
             
+            # Hardcoded list of all available datasets for Crohn's Disease
+            dataset_names = [
+                'EW Hospitalizations',
+                'EW ANS Hospitalizations',
+                'EW Outpatients',
+                'EW Out Specialty',
+                'EW Outpatients Drug Distribution'
+            ]
+            
+            datasets_text = "\n".join([f"- **{ds}**" for ds in dataset_names])
+            
             # Build system prompt with base prompt, date context, and formatted sections
             base_prompt = get_base_system_prompt()
             system_prompt = f"""{base_prompt}
@@ -160,7 +211,8 @@ Current user query: {query}
 
 Context from RAG:
 **IMPORTANT: The following records are provided FOR CONTEXT ONLY, display them if the query demands it else dont.**
-- **Dataset**: EW Hospitalizations (Hospitalization dataset only)
+- **Available Datasets**: The following datasets are available for Crohn's Disease:
+{datasets_text}
 - **Disease**: Crohn's disease
 - **Purpose**: Use these records to understand patterns, trends, and data structure to inform your response
 
@@ -195,7 +247,7 @@ Context from RAG:
             loading_msg.content = "🤖 Preparing response..."
             await loading_msg.update()
             
-            system_prompt = """You are a helpful assistant that provides information about Crohn's disease hospitalization data.
+            system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
             If no data is found, explain this clearly to the user and suggest alternative queries."""
             
             messages = [
@@ -260,7 +312,7 @@ Context from RAG:
                     if narrative_generated:
                         msg_content = f"**📊 Detailed Data Table ({len(results)} total records):**\n\n*Below is the complete dataset referenced in the analysis above.*"
                     else:
-                        msg_content = f"**📊 Hospitalization Data ({len(results)} total records):**"
+                        msg_content = f"**📊 Data ({len(results)} total records):**"
                     
                     # EXACT pattern: elements = [cl.Dataframe(...)] then await cl.Message(..., elements=elements).send()
                     dataframe_msg = cl.Message(
@@ -281,7 +333,7 @@ Context from RAG:
                     try:
                         table_text = df.head(20).to_string()
                         await cl.Message(
-                            content=f"**📊 Hospitalization Data ({len(results)} records, showing first 20):**\n\n```\n{table_text}\n```"
+                            content=f"**📊 Data ({len(results)} records, showing first 20):**\n\n```\n{table_text}\n```"
                         ).send()
                         print(f"✅ Data sent as text table (fallback)")
                     except Exception as e2:

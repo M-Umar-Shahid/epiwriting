@@ -37,7 +37,15 @@ async def main(message: cl.Message):
     print("🔄 Routing to Supabase handler...")
     chat_history = cl.chat_context.to_openai()
     # await handle_message(message)
-    await handle_supabase_query(message.content, chat_history)
+    # Get disease name from chat profile
+    disease_name = ""
+    try:
+        selected_profile = cl.user_session.get("chat_profile")
+        disease_name = (selected_profile or "").strip()
+    except Exception as e:
+        print(f"Warning: failed to get disease name: {e}")
+    
+    await handle_supabase_query(message.content, chat_history, disease_name=disease_name)
 
 
 @cl.on_chat_resume
