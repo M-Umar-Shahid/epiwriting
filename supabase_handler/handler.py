@@ -583,8 +583,7 @@ Generate a narrative response that directly answers the user's query using these
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-5-nano",
-            temperature=0.2,
-            max_completion_tokens=5000
+         
         )
         
         async for part in stream:
