@@ -6,12 +6,18 @@ Routes between SQL and semantic search based on query analysis
 import chainlit as cl
 import asyncio
 from typing import List, Dict, Any
+import re
+import pandas as pd
+from utils.chart_utils import create_chart
 from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
 from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
+import json
+
+openai_service = get_openai_service()
 
 
 async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.Message = None):
@@ -33,7 +39,9 @@ async def handle_supabase_query(query: str, chat_history: list, loading_msg: cl.
         print("📊 Step 1: Analyzing query type...")
         await loading_msg.update()
         
-        query_type = await analyze_query_type(query)
+        result = await analyze_query_type(query)
+        query_type = result["query_type"]
+        needs_visualization = result["needs_visualization"]
         print(f"✅ Query type determined: {query_type}")
         
         # Track if we generated a narrative (for hybrid queries)
@@ -212,6 +220,15 @@ Context from RAG:
             msg = cl.Message(content="")
             await msg.send()
 
+            # Define user_prompt for the Claude streaming call (was previously undefined)
+            user_prompt = f"""
+            You are a helpful assistant.
+            User query: {query}
+
+            Context:
+            {context}
+            """
+
             with claude_client.messages.stream(
                 max_tokens=2000,
                 temperature=0.2,
@@ -243,7 +260,6 @@ Context from RAG:
                 build_user_message(f"User query: {query}\n\nNo data was found in the database for this query.")
             ]
             
-            openai_service = get_openai_service()
             msg = cl.Message(content="")
             
             stream = await openai_service.stream_chat_completion(
@@ -262,11 +278,108 @@ Context from RAG:
             await msg.update()
             return
         
+        async def _build_auto_chart_config(df: pd.DataFrame, q: str, openai_service) -> Dict[str, Any] | None:
+            """
+            LLM-driven column + chart selector with safe fallback.
+            """
+
+            if df is None or df.empty:
+                return None
+            
+            column_data_types = {col: str(dtype) for col, dtype in df.dtypes.items()}
+
+            prompt = {
+                "role": "user",
+                "content": f"""
+                You are a data visualization assistant.
+
+                **CRITICAL HIERARCHY:**
+                    1. **Data Integrity (Visualization Rules):** If the selected columns' data types conflict with the rules for the user's requested chart type (e.g., categorical X-axis requested for a Line Chart), you **MUST** ignore the request and choose the correct chart type (e.g., Bar Chart).
+                    2. **User Query:** Only if the data types and rules allow it, follow the chart type suggested in the USER QUERY.
+
+                **STRICTLY AVOID** selecting a chart type that misrepresents the data.
+
+                USER QUERY:
+                {q}
+
+                AVAILABLE COLUMNS AND DATA TYPES:
+                {column_data_types} 
+
+                VISUALIZATION RULES:
+                * **Line Chart:** Requires an ordered or temporal ('datetime64') X-axis. Used for showing trends over time or a continuous sequence.
+                * **Bar/Column Chart:** Ideal for comparing discrete categories ('object' or 'category' X-axis) or ranking.
+                * **Scatter Plot:** Used for showing the relationship between two continuous numeric variables ('int64' or 'float64').
+                * **Pie Chart:** Use ONLY for showing parts of a whole where the number of categories is small (max 5-7).
+
+
+                ANALYZE:
+                1. Which column should be X-axis?
+                2. Which column should be Y-axis (numeric)?
+                3. Is a temporal column involved?
+                4. Based on the USER QUERY, the data types, and the VISUALIZATION RULES, what chart type best fits the intent and ensures the resulting chart is **understandable**?
+
+                Return JSON only:
+
+                {{
+                "chart_type": "bar" | "line" | "scatter" | "pie",
+                "x": "...",
+                "y": "...",
+                }}
+                """
+            }
+            try:
+                resp = await openai_service.client.chat.completions.create(
+                    model="gpt-4o-mini",
+                    messages=[prompt],
+                    temperature=0.1,
+                    response_format={"type": "json_object"}
+                )
+
+                raw = resp.choices[0].message.content or "{}"
+                choice = json.loads(raw)
+
+
+                x_col = choice.get("x")
+                y_col = choice.get("y")
+                chart_type = choice.get("chart_type", "bar")
+
+                # Validate model output
+                if x_col not in df.columns or y_col not in df.columns:
+                    raise ValueError("LLM produced invalid columns")
+
+                # Build base chart config
+                x_data = df[x_col].tolist()
+                y_data = df[y_col].tolist()
+
+                # Sort if bar
+                if chart_type == "bar":
+                    pairs = sorted(
+                        zip(x_data, y_data),
+                        key=lambda p: p[1] if p[1] is not None else float('-inf'),
+                        reverse=True
+                    )
+                    if pairs:
+                        x_data, y_data = zip(*pairs)
+
+                title = f"{y_col.replace('_',' ').title()} by {x_col.replace('_',' ').title()}"
+                labels = {"x": x_col.title(), "y": y_col.title()}
+
+                return {
+                    "chart_type": chart_type,
+                    "title": title,
+                    "x_data": list(x_data),
+                    "y_data": list(y_data),
+                    "labels": labels,
+                }
+            except Exception as e:
+                print("\n🔥 LLM AUTO-CHART EXCEPTION ============================")
+                print(f"Error Type: {type(e).__name__}")
+                print(f"Message: {e}")
+
         # Display dataframe immediately after query execution (exact template from Chainlit docs)
         print(f"📊 Creating and displaying dataframe with {len(results)} records...")
         if results:
             try:
-                import pandas as pd
                 # Remove procedure_embedding, text_representation, created_at, and internal flags from display
                 columns_to_exclude = {"procedure_embedding", "text_representation", "created_at", "_is_aggregate"}
                 display_results = []
@@ -310,6 +423,31 @@ Context from RAG:
     
                     
                     await dataframe_msg.send()
+
+                    # Attempt visualization only if applicable and needed
+                    try:
+                        if needs_visualization:
+                            # Ensure OpenAI client is available and await async chart builder
+                            openai_service = get_openai_service()
+                            chart_config = await _build_auto_chart_config(df, query, openai_service)
+                            if chart_config:
+                                fig = create_chart(chart_config)
+                                if fig:
+                                    await cl.Message(
+                                        content=f"**{chart_config.get('title','Chart')}**",
+                                        elements=[cl.Plotly(name="chart", figure=fig)]
+                                    ).send()
+                                    print("✅ Visualization generated and displayed")
+                                else:
+                                    print("⚠️ Chart figure creation returned None")
+                            else:
+                                print("ℹ️ No viable chart configuration for current data")
+                        else:
+                            print("ℹ️ Visualization not applicable based on query/data heuristics")
+                    except Exception as viz_err:
+                        print(f"❌ Error generating visualization: {viz_err}")
+                        import traceback
+                        traceback.print_exc()
                         
                 except Exception as e:
                     print(f"❌ Error sending dataframe: {e}")
@@ -514,13 +652,17 @@ def format_aggregate_results(results: List[Dict[str, Any]]) -> str:
         for key, value in sorted(clean_result.items()):
             if value is not None:
                 formatted_key = key.replace("_", " ").title()
-                if isinstance(value, float):
+                # Apply thousands separator only to numeric values
+                if isinstance(value, int):
+                    lines.append(f"  - {formatted_key}: {value:,}")
+                elif isinstance(value, float):
                     if value.is_integer():
                         lines.append(f"  - {formatted_key}: {int(value):,}")
                     else:
                         lines.append(f"  - {formatted_key}: {value:,.2f}")
                 else:
-                    lines.append(f"  - {formatted_key}: {value:,}")
+                    # Non-numeric values (str, bool, etc.)
+                    lines.append(f"  - {formatted_key}: {value}")
         
         formatted_lines.append("\n".join(lines))
     
@@ -541,7 +683,6 @@ async def generate_aggregate_narrative(
     Returns:
         True if narrative was successfully generated and displayed, False otherwise
     """
-    openai_service = get_openai_service()
     
     system_prompt = """You are a medical data analyst assistant. Analyze the provided aggregate query results to generate a clear, informative narrative response that:
 1. Directly answers the user's query using the aggregate data
@@ -607,7 +748,6 @@ async def generate_hybrid_narrative(
     Returns:
         True if narrative was successfully generated and displayed, False otherwise
     """
-    openai_service = get_openai_service()
     
     # Format top records for context
     records_text = format_record_list(top_records[:10])  # Limit to 10 for token efficiency
@@ -685,4 +825,3 @@ def format_record_list(results: List[Dict[str, Any]]) -> str:
         formatted_lines.append("\n".join(lines))
     
     return "\n\n".join(formatted_lines)
-

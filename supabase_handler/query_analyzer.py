@@ -38,7 +38,7 @@ async def analyze_query_type(query: str) -> Literal["sql", "semantic"]:
     current_date = datetime.now()
     current_year = current_date.year
     
-    prompt = f"""Analyze the following user query about Crohn's disease hospitalization data and determine the best query method.
+    prompt = f"""Analyze the following user query about Crohn's disease hospitalization data and determine:
 
 CURRENT DATE CONTEXT:
 - Current date: {current_date.strftime('%Y-%m-%d')}
@@ -54,6 +54,7 @@ The database has a table 'crohns_hospitalizations' with columns:
 - avg_hosp_amount, avg_icu_amount, deaths, readmissions
 - procedure_embedding (vector for semantic search)
 
+1. The best query type:
 Use "sql" when:
 - The user wants exact numbers, statistics, filtering, or data ranges.
 - The query references state names, years, months, or wants raw records.
@@ -67,9 +68,23 @@ Use "semantic_text" when:
 - The user wants: explanations, case studies, summaries, conceptual details, comparisons, insights.
 - The LLM must read text content from the DB to generate an answer.
 
+2. Whether the user intends or requires a visualization.
+   A visualization is needed when:
+   - The user asks for charts, graphs, trends, plots, comparisons, distribution.
+   - The query implies a temporal trend (years/months over time).
+   - The query compares categories (states, regions, procedures).
+   - Visualization would better convey the answer.
+   - The query is exploratory and numeric.
+
+A visualization is NOT needed when:
+   - The user asks for a count, sum, single value, or single specific record.
+   - The output is textual/explanatory.
+   - The data requested is not chart-friendly.
+
 Return ONLY JSON like:
 {{
   "query_type": "sql" | "semantic_records" | "semantic_text",
+  "needs_visualization": true | false,
   "reasoning": "brief explanation"
 }}
 """
@@ -101,24 +116,40 @@ Return ONLY JSON like:
             print("  ⚠️  OpenAI request timed out after 30 seconds, defaulting to SQL")
             return "sql"
         
-        result = json.loads(response.choices[0].message.content)
+        # --- Parse LLM Response ---
+        raw_json = response.choices[0].message.content
+        result = json.loads(raw_json)
+
         query_type = result.get("query_type", "sql").lower()
-        
+        needs_visualization = result.get("needs_visualization", False)
+        reasoning = result.get("reasoning", "No reasoning provided")
+
+        # Safety check
         if query_type not in ["sql", "semantic_records", "semantic_text"]:
-            print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
-            print("-"*80 + "\n")
-            return "sql"
-        
-        reasoning = result.get('reasoning', 'No reasoning provided')
+            print(f"⚠️ Invalid query_type '{query_type}', defaulting to SQL")
+            query_type = "sql"
+
         print(f"✅ Query type: {query_type}")
-        print(f"   Reasoning: {reasoning}")
+        print(f"📊 Needs visualization: {needs_visualization}")
+        print(f"💡 Reasoning: {reasoning}")
         print("-"*80 + "\n")
-        return query_type
+
+        # Return dictionary
+        return {
+            "query_type": query_type,
+            "needs_visualization": needs_visualization,
+            "reasoning": reasoning
+        }
         
     except Exception as e:
         print(f"❌ Error in query analysis: {e}")
         import traceback
         traceback.print_exc()
         print("-"*80 + "\n")
-        return "sql"  # Default to SQL for safety
+
+        return {
+            "query_type": "sql",
+            "needs_visualization": False,
+            "reasoning": "Exception fallback"
+        }
 
