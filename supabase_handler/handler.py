@@ -531,8 +531,11 @@ def format_aggregate_results(results: List[Dict[str, Any]]) -> str:
                         lines.append(f"  - {formatted_key}: {int(value):,}")
                     else:
                         lines.append(f"  - {formatted_key}: {value:,.2f}")
-                else:
+                elif isinstance(value, int):
                     lines.append(f"  - {formatted_key}: {value:,}")
+                else:
+                    # For strings and other types, don't use comma formatting
+                    lines.append(f"  - {formatted_key}: {value}")
         
         formatted_lines.append("\n".join(lines))
     

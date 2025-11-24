@@ -23,6 +23,7 @@ RETURNS TABLE (
   similarity float
 )
 LANGUAGE plpgsql
+SET statement_timeout TO '600s'
 AS $$
 BEGIN
   RETURN QUERY
