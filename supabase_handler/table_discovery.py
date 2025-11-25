@@ -240,5 +240,120 @@ def _get_fallback_tables(normalized_disease: str) -> List[Dict[str, Any]]:
     return []
 
 
+def select_tables_for_query(query: str, available_tables: List[Dict[str, Any]]) -> List[str]:
+    """
+    Deterministically select the most relevant tables based on the user query.
+
+    Heuristics:
+    - If query mentions a specific dataset type, prefer that schema:
+      * "ANS" → ans_hospitalizations
+      * "hospitalizations", "admissions", "inpatient" → hospitalizations
+      * "outpatient", "outpatients", "consultation", "procedures" → outpatients or out_specialty
+      * "drug", "medication", "distribution" → outpatients_drug_distribution
+    - If query explicitly says "search all tables", return all tables.
+    - Otherwise, score tables by presence of metric keywords in their column lists and descriptions
+      and return the highest‑scoring schema(s).
+
+    Args:
+        query: Raw user query string
+        available_tables: Table info dicts from discovery
+
+    Returns:
+        List of table names to prioritize. Empty list means "no narrowing".
+    """
+    if not query or not available_tables:
+        return []
+
+    q = query.lower()
+
+    def derive_required_columns_from_query(qtext: str) -> set:
+        """Infer required columns from query keywords (minimal, precise rules)."""
+        rq = set()
+        qt = qtext.lower()
+        if "gender" in qt:
+            rq.add("gender")
+        if "city" in qt:
+            rq.add("city")
+        # Note: state/year/month are broadly available; no strict requirement here
+        return rq
+
+    required_cols = derive_required_columns_from_query(q)
+
+    def has_required_columns(tbl: Dict[str, Any]) -> bool:
+        if not required_cols:
+            return True
+        cols = set(tbl.get("columns") or [])
+        return all(rc in cols for rc in required_cols)
+
+    # If user explicitly asks to search all tables
+    if "search all tables" in q or "all tables" in q:
+        return [t["table_name"] for t in available_tables]
+
+    # Map schema keywords
+    schema_priority: list[str] = []
+    if "ans" in q:
+        schema_priority.append("ans_hospitalizations")
+    # Prefer hospitalization if mentioned without ANS
+    if any(k in q for k in ["hospitalization", "hospitalizations", "admission", "admissions", "inpatient"]):
+        schema_priority.append("hospitalizations")
+    if any(k in q for k in ["outpatient", "outpatients", "consultation", "consultations", "procedure", "procedures"]):
+        schema_priority.append("outpatients")
+        schema_priority.append("out_specialty")
+    if any(k in q for k in ["drug", "medication", "medications", "pharma", "distribution", "dispensed"]):
+        schema_priority.append("outpatients_drug_distribution")
+
+    # If any schema priorities matched, return those tables
+    prioritized_tables = [t for t in available_tables if t.get("schema_name") in schema_priority]
+    # If required columns are specified, filter prioritized candidates accordingly
+    if required_cols:
+        prioritized_tables = [t for t in prioritized_tables if has_required_columns(t)] or prioritized_tables
+        # Special guard: if gender is required, avoid ANS if it lacks gender
+        if "gender" in required_cols:
+            prioritized_tables = [t for t in prioritized_tables if t.get("schema_name") != "ans_hospitalizations"] or prioritized_tables
+
+    prioritized = [t["table_name"] for t in prioritized_tables]
+    if prioritized:
+        return prioritized
+
+    # Otherwise, score tables by metric/field hints
+    metric_keywords = [
+        "hospitalizations", "patients", "procedures", "deaths", "readmissions",
+        "avg_age", "avg_stay", "avg_hosp_amount", "avg_icu_amount", "approved_value",
+        "dispensed_units"
+    ]
+
+    def score_table(t: Dict[str, Any]) -> int:
+        score = 0
+        cols = set((t.get("columns") or []))
+        desc = (t.get("description") or "").lower()
+        for kw in metric_keywords:
+            if kw in q:
+                # Boost if column exists
+                if kw in cols:
+                    score += 3
+                # Boost if description references the keyword context
+                if kw.replace("_", " ") in desc:
+                    score += 1
+        # General context boosts
+        if "state" in q and "state" in cols:
+            score += 1
+        if "year" in q and "year" in cols:
+            score += 1
+        if "month" in q and "month" in cols:
+            score += 1
+        return score
+
+    # Apply scoring only to tables that satisfy required columns when present
+    candidate_tables = [t for t in available_tables if has_required_columns(t)] or available_tables
+    scored = [(t["table_name"], score_table(t)) for t in candidate_tables]
+    max_score = max((s for _, s in scored), default=0)
+    if max_score <= 0:
+        # No strong signal → do not narrow
+        return []
+    # Return all tables that share the max score (ties allowed)
+    winners = [name for name, s in scored if s == max_score]
+    return winners
+
+
 
 

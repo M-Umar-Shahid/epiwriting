@@ -46,8 +46,11 @@ async def handle_supabase_query(
         await loading_msg.update()
         
         # Discover available tables for this disease
-        from supabase_handler.table_discovery import discover_tables_for_disease
+        from supabase_handler.table_discovery import discover_tables_for_disease, select_tables_for_query
         available_tables = discover_tables_for_disease(disease_name)
+
+        # Heuristically preselect tables based on the query
+        heuristic_tables = select_tables_for_query(query, available_tables)
         
         query_type, selected_tables, needs_visualization = await analyze_query_type(
             query, 
@@ -56,6 +59,55 @@ async def handle_supabase_query(
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
+
+        # Refine LLM-selected tables with deterministic heuristic if it narrows safely
+        if heuristic_tables:
+            all_available = [t["table_name"] for t in available_tables]
+            # If LLM returned all or empty, prefer heuristic narrowing
+            if not selected_tables or set(selected_tables) == set(all_available):
+                print(f"🔧 Overriding selected tables with heuristic: {heuristic_tables}")
+                selected_tables = heuristic_tables
+            # If heuristic returns a single strong candidate, prefer it
+            elif len(heuristic_tables) == 1 and heuristic_tables[0] in all_available:
+                print(f"🔧 Using single heuristic candidate: {heuristic_tables[0]}")
+                selected_tables = heuristic_tables
+
+        # Ensure selected tables contain required columns implied by the query
+        from supabase_handler.table_discovery import select_tables_for_query
+        def _table_info(name: str) -> dict:
+            return next((t for t in available_tables if t.get("table_name") == name), {})
+
+        # Minimal required column inference (aligns with table_discovery)
+        req_cols = set()
+        q_lower = query.lower()
+        if "gender" in q_lower:
+            req_cols.add("gender")
+        if "city" in q_lower:
+            req_cols.add("city")
+
+        if req_cols:
+            def _has_all(name: str) -> bool:
+                cols = set((_table_info(name).get("columns") or []))
+                return all(c in cols for c in req_cols)
+
+            filtered = [t for t in selected_tables if _has_all(t)]
+            if filtered:
+                if set(filtered) != set(selected_tables):
+                    print(f"🔎 Filtering selected tables to those with required columns {sorted(list(req_cols))}: {filtered}")
+                selected_tables = filtered
+            else:
+                # Try heuristic candidates that satisfy requirements
+                heuristic_valid = [t for t in heuristic_tables if _has_all(t)] if heuristic_tables else []
+                if heuristic_valid:
+                    print(f"🔁 Switching to heuristic tables with required columns {sorted(list(req_cols))}: {heuristic_valid}")
+                    selected_tables = heuristic_valid
+                else:
+                    # As a final guard, avoid ANS for gender queries if present
+                    if "gender" in req_cols:
+                        non_ans = [t for t in selected_tables if (_table_info(t).get("schema_name") != "ans_hospitalizations")]
+                        if non_ans:
+                            print(f"🚫 Removing ANS tables for gender query: {non_ans}")
+                            selected_tables = non_ans
         
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
@@ -122,32 +174,6 @@ async def handle_supabase_query(
                         print(f"❌ Error in narrative generation flow: {e}")
                         import traceback
                         traceback.print_exc()
-                        # Continue to display dataframe even if narrative fails
-        elif query_type == "semantic_records":
-            print("🔎 Step 2: Executing semantic search...")
-            loading_msg.content = "🔍 Finding similar records..."
-            await loading_msg.update()
-            
-            # Get selected tables from query analyzer
-            # Note: query_type and selected_tables are returned from analyze_query_type
-            # We need to get them again or pass them through
-            # For now, we'll discover tables here if not already done
-            from supabase_handler.table_discovery import discover_tables_for_disease
-            if not available_tables:
-                available_tables = discover_tables_for_disease(disease_name)
-            
-            # Use all available tables for semantic search if no specific selection
-            # The query analyzer should have selected tables, but for semantic we might want all
-            semantic_tables = selected_tables if selected_tables else [t["table_name"] for t in available_tables]
-            
-            results = await execute_semantic_search(
-                query, 
-                top_k=1000,
-                return_text=False,
-                selected_tables=semantic_tables,
-                available_tables=available_tables
-            )
-            print(f"✅ Semantic search executed. Results: {len(results)} records")
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
             loading_msg.content = "🔍 Gathering relevant context..."
@@ -366,13 +392,17 @@ Context from RAG:
                 2. Which column should be Y-axis (numeric)?
                 3. Is a temporal column involved?
                 4. Based on the USER QUERY, the data types, and the VISUALIZATION RULES, what chart type best fits the intent and ensures the resulting chart is **understandable**?
-
+                5. Decide if aggregation is needed:
+                    - If yes, specify which function: sum, mean, count, min, max.
+                    - Aggregation should only be applied to numeric Y columns.
+                    
                 Return JSON only:
 
                 {{
                 "chart_type": "bar" | "line" | "scatter" | "pie",
                 "x": "...",
                 "y": "...",
+                "aggregate": "sum" | "mean" | "count" | "min" | "max" | null
                 }}
                 """
             }
@@ -391,10 +421,20 @@ Context from RAG:
                 x_col = choice.get("x")
                 y_col = choice.get("y")
                 chart_type = choice.get("chart_type", "bar")
+                aggregation = choice.get("aggregate")
 
                 # Validate model output
                 if x_col not in df.columns or y_col not in df.columns:
                     raise ValueError("LLM produced invalid columns")
+
+                # Perform aggregation if needed
+                if aggregation and aggregation.lower() != "null":
+                    df = df.groupby(x_col)[y_col].agg(aggregation).reset_index()
+                    x_data = df[x_col].tolist()
+                    y_data = df[y_col].tolist()
+                else:
+                    x_data = df[x_col].tolist()
+                    y_data = df[y_col].tolist()
 
                 # Build base chart config
                 x_data = df[x_col].tolist()
@@ -438,7 +478,6 @@ Context from RAG:
                 
                 # Create pandas DataFrame
                 df = pd.DataFrame(display_results)
-                
                 # Capitalize state column values if it exists
                 if "state" in df.columns:
                     df["state"] = df["state"].astype(str).str.upper()

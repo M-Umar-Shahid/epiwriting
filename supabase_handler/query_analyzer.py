@@ -13,7 +13,7 @@ async def analyze_query_type(
     query: str, 
     disease_name: str = "",
     available_tables: Optional[List[Dict[str, Any]]] = None
-) -> tuple[Literal["sql", "semantic"], List[str]]:
+) -> tuple[Literal["sql", "semantic_text"], List[str], bool]:
     """
     Use GPT to analyze query and decide between SQL query or semantic search, and which tables to query
     
@@ -44,7 +44,7 @@ async def analyze_query_type(
         print("    - Disease name doesn't match any table patterns")
         print("    - Tables haven't been created yet")
         print("-"*80 + "\n")
-        return "sql", []
+        return "sql", [], False
     
     print(f"  Available tables ({len(available_tables)}):")
     for table in available_tables:
@@ -210,11 +210,12 @@ Return ONLY JSON like:
         result = json.loads(raw_json)
 
         query_type = result.get("query_type", "sql").lower()
+        needs_visualisation = bool(result.get("needs_visualisation", False))
         
         if query_type not in ["sql" , "semantic_text"]:
             print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
             print("-"*80 + "\n")
-            return "sql", [t["table_name"] for t in available_tables]
+            return "sql", [t["table_name"] for t in available_tables], False
         
         # Get selected tables
         selected_tables_raw = result.get("selected_tables", [])
@@ -235,7 +236,7 @@ Return ONLY JSON like:
         print(f"   Selected tables: {selected_tables}")
         print(f"   Reasoning: {reasoning}")
         print("-"*80 + "\n")
-        return query_type, selected_tables
+        return query_type, selected_tables,needs_visualisation
         
     except Exception as e:
         print(f"❌ Error in query analysis: {e}")
@@ -243,5 +244,5 @@ Return ONLY JSON like:
         traceback.print_exc()
         print("-"*80 + "\n")
         # Default to SQL with all tables for safety
-        return "sql", [t["table_name"] for t in available_tables] if available_tables else []
+        return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False
 
