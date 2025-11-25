@@ -428,7 +428,6 @@ Context from RAG:
                     try:
                         if needs_visualization:
                             # Ensure OpenAI client is available and await async chart builder
-                            openai_service = get_openai_service()
                             chart_config = await _build_auto_chart_config(df, query, openai_service)
                             if chart_config:
                                 fig = create_chart(chart_config)
