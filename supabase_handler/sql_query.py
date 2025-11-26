@@ -463,7 +463,7 @@ Examples (assuming current year is {current_year}):
                 # Supabase PostgREST has a default max limit of 1000 records per request
                 # We need to paginate to get all records
                 BATCH_SIZE = 1000
-                MAX_RECORDS = 10000  # Maximum total records to fetch
+                MAX_RECORDS = 40000  # Maximum total records to fetch
                 results = []
                 offset = 0
                 

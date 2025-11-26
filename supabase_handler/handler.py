@@ -46,12 +46,70 @@ async def handle_supabase_query(
         await loading_msg.update()
         
         # Discover available tables for this disease
-        from supabase_handler.table_discovery import discover_tables_for_disease, select_tables_for_query
+        from supabase_handler.table_discovery import discover_tables_for_disease
         available_tables = discover_tables_for_disease(disease_name)
 
-        # Heuristically preselect tables based on the query
-        heuristic_tables = select_tables_for_query(query, available_tables)
-        
+        # Optional pre-step: refine user query using LLM with column context
+        async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
+            try:
+                # Build compact columns inventory across tables
+                table_columns = {}
+                for t in tables_ctx or []:
+                    name = t.get("table_name") or t.get("schema_name") or "unknown"
+                    cols = t.get("columns") or []
+                    table_columns[name] = cols
+
+                prompt = {
+                    "role": "user",
+                    "content": f"""
+                    You are a query refinement assistant.
+                    Goal: rewrite the user's query to be explicit about aggregation (sum/mean/count)
+                    and grouping granularity (e.g., by month when a single year is specified, or by year
+                    for multi-year ranges) based on available columns.
+
+                    Rules:
+                    - If the user explicitly asks to sum/average/count, keep that intent and prefer a single aggregated value
+                      unless they also ask to split (e.g., "by month").
+                    - If the user specifies a single year and does NOT ask to sum/average/count, prefer splitting by month
+                      when a "month" column exists.
+                    - If multiple years are mentioned and no aggregate is specified, prefer showing a trend by year.
+                    - Use only columns that exist in the provided inventory.
+                    - Do not invent columns.
+                    - Preserve the user's core intent and vocabulary.
+
+                    Return ONLY JSON:
+                    {{
+                      "refined_query": "..."
+                    }}
+
+                    USER QUERY:
+                    {q}
+
+                    AVAILABLE TABLE COLUMNS:
+                    {json.dumps(table_columns)}
+                    """
+                }
+
+                resp = await openai_service.client.chat.completions.create(
+                    model="gpt-5-nano",
+                    messages=[prompt],
+                    response_format={"type": "json_object"}
+                )
+                raw = resp.choices[0].message.content or "{}"
+                obj = json.loads(raw)
+                refined = obj.get("refined_query")
+                if isinstance(refined, str) and len(refined.strip()) > 0:
+                    return refined.strip()
+                return None
+            except Exception as e:
+                print(f"⚠️  LLM query refinement failed: {e}")
+                return None
+
+        refined_query = await _llm_improve_user_query(query, available_tables, openai_service)
+        if refined_query:
+            print("✨ Using refined query from LLM for analysis")
+            query = refined_query
+
         query_type, selected_tables, needs_visualization = await analyze_query_type(
             query, 
             disease_name=disease_name,
@@ -60,55 +118,7 @@ async def handle_supabase_query(
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
 
-        # Refine LLM-selected tables with deterministic heuristic if it narrows safely
-        if heuristic_tables:
-            all_available = [t["table_name"] for t in available_tables]
-            # If LLM returned all or empty, prefer heuristic narrowing
-            if not selected_tables or set(selected_tables) == set(all_available):
-                print(f"🔧 Overriding selected tables with heuristic: {heuristic_tables}")
-                selected_tables = heuristic_tables
-            # If heuristic returns a single strong candidate, prefer it
-            elif len(heuristic_tables) == 1 and heuristic_tables[0] in all_available:
-                print(f"🔧 Using single heuristic candidate: {heuristic_tables[0]}")
-                selected_tables = heuristic_tables
 
-        # Ensure selected tables contain required columns implied by the query
-        from supabase_handler.table_discovery import select_tables_for_query
-        def _table_info(name: str) -> dict:
-            return next((t for t in available_tables if t.get("table_name") == name), {})
-
-        # Minimal required column inference (aligns with table_discovery)
-        req_cols = set()
-        q_lower = query.lower()
-        if "gender" in q_lower:
-            req_cols.add("gender")
-        if "city" in q_lower:
-            req_cols.add("city")
-
-        if req_cols:
-            def _has_all(name: str) -> bool:
-                cols = set((_table_info(name).get("columns") or []))
-                return all(c in cols for c in req_cols)
-
-            filtered = [t for t in selected_tables if _has_all(t)]
-            if filtered:
-                if set(filtered) != set(selected_tables):
-                    print(f"🔎 Filtering selected tables to those with required columns {sorted(list(req_cols))}: {filtered}")
-                selected_tables = filtered
-            else:
-                # Try heuristic candidates that satisfy requirements
-                heuristic_valid = [t for t in heuristic_tables if _has_all(t)] if heuristic_tables else []
-                if heuristic_valid:
-                    print(f"🔁 Switching to heuristic tables with required columns {sorted(list(req_cols))}: {heuristic_valid}")
-                    selected_tables = heuristic_valid
-                else:
-                    # As a final guard, avoid ANS for gender queries if present
-                    if "gender" in req_cols:
-                        non_ans = [t for t in selected_tables if (_table_info(t).get("schema_name") != "ans_hospitalizations")]
-                        if non_ans:
-                            print(f"🚫 Removing ANS tables for gender query: {non_ans}")
-                            selected_tables = non_ans
-        
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
         
@@ -183,16 +193,13 @@ async def handle_supabase_query(
             from supabase_handler.table_discovery import discover_tables_for_disease
             if not available_tables:
                 available_tables = discover_tables_for_disease(disease_name)
-            
-            # Use all available tables for semantic search if no specific selection
-            semantic_tables = selected_tables if selected_tables else [t["table_name"] for t in available_tables]
 
             results = await execute_semantic_search(
                 query, 
                 top_k=1000,
                 return_text=True,
                 text_column="text_representation",
-                selected_tables=semantic_tables,
+                selected_tables=selected_tables,
                 available_tables=available_tables
             )
 
@@ -318,6 +325,278 @@ Context from RAG:
             await msg.update()
             await loading_msg.remove()
             return
+
+        elif query_type == "semantic_records":
+            print("🧠 Step 2: Executing semantic RECORD search...")
+            loading_msg.content = "🔍 Searching similar procedures in the database..."
+            await loading_msg.update()
+
+            # Ensure available_tables exist
+            from supabase_handler.table_discovery import discover_tables_for_disease
+            if not available_tables:
+                available_tables = discover_tables_for_disease(disease_name)
+
+            # Run semantic search to retrieve records (not just text)
+            results = await execute_semantic_search(
+                query,
+                top_k=1000,
+                return_text=False,
+                selected_tables=selected_tables,
+                available_tables=available_tables
+            )
+
+            print(f"✅ Semantic record search executed. Results: {len(results)} records")
+
+            # Post-filter by year range if present in query
+            def _extract_year_range(text: str) -> tuple[int | None, int | None]:
+                years = [int(y) for y in re.findall(r"\b(19\d{2}|20\d{2})\b", text)]
+                if len(years) >= 2:
+                    return (min(years), max(years))
+                elif len(years) == 1:
+                    return (years[0], years[0])
+                return (None, None)
+
+            y_min, y_max = _extract_year_range(query)
+            if results and (y_min is not None or y_max is not None):
+                filtered = []
+                for r in results:
+                    year_val = r.get("year")
+                    if year_val is None:
+                        continue
+                    if y_min is not None and year_val < y_min:
+                        continue
+                    if y_max is not None and year_val > y_max:
+                        continue
+                    filtered.append(r)
+                results = filtered
+                print(f"🔎 Filtered by year range {y_min}..{y_max}: {len(results)} records remain")
+
+            # Build chart dataframe by deriving metric/group from the user query
+            def _infer_chart_fields_from_query(q: str, cols: List[str]) -> dict:
+                ql = q.lower()
+
+                # Intent words
+                wants_count = any(k in ql for k in ["count", "number of", "how many"])
+                wants_avg = any(k in ql for k in ["average", "avg", "mean"])
+                wants_sum = any(k in ql for k in ["sum", "total"]) or ("approved value" in ql)
+                wants_trend = any(k in ql for k in ["trend", "over time", "year by year", "annual"]) or bool(re.findall(r"\b(19\d{2}|20\d{2})\b", ql))
+
+                # Detect if a single year is mentioned
+                years_mentioned = [int(y) for y in re.findall(r"\b(19\d{2}|20\d{2})\b", ql)]
+                single_year = len(set(years_mentioned)) == 1
+
+                # Group candidates ordered by intent
+                group_candidates = [
+                    ("year", ["year", "over time", "year by year", "annual", "trend"]),
+                    ("month", ["month", "monthly"]),
+                    ("state", ["by state", "per state", "states", "uf", "state"]),
+                    ("region", ["region", "by region", "per region"]),
+                    ("gender", ["gender", "sex", "by gender"]),
+                    ("specialty", ["specialty", "by specialty"]),
+                    ("procedure", ["procedure", "procedures", "by procedure"]),
+                    ("drug", ["drug", "medication", "medicine", "by drug"]),
+                    ("sku", ["sku", "item code"]),
+                    ("icd_description", ["icd", "diagnosis", "icd description"]),
+                ]
+
+                group_field = None
+                # Granularity rules:
+                # - Explicit aggregate words with no explicit grouping → prefer single aggregated value (no group)
+                if (wants_sum or wants_avg or wants_count) and not any(k in ql for k in ["by ", "per ", "group", "split", "distribution", "month", "year", "state", "region", "gender", "specialty", "procedure", "drug", "sku", "icd"]):
+                    group_field = None
+                # - Single year, no aggregate words → prefer monthly split when month exists
+                elif single_year and not (wants_sum or wants_avg or wants_count) and "month" in cols:
+                    group_field = "month"
+                # - Trend intent → group by year
+                elif wants_trend and "year" in cols:
+                    group_field = "year"
+                else:
+                    # Keyword-driven grouping
+                    for field, keywords in group_candidates:
+                        if field in cols and any(k in ql for k in keywords):
+                            group_field = field
+                            break
+                # Fallback if nothing matched but year exists and query includes years → year grouping
+                if group_field is None and "year" in cols and bool(re.findall(r"\b(19\d{2}|20\d{2})\b", ql)):
+                    group_field = "year"
+
+                # Metric detection via synonyms
+                metric_map = [
+                    ("procedures", ["procedure", "procedures", "exams", "consultations", "visits"]),
+                    ("patients", ["patients", "new patients", "new_patients"]),
+                    ("hospitalizations", ["hospitalizations", "admissions", "inpatient"]),
+                    ("dispensed_units", ["dispensed", "units", "quantity"]),
+                    ("approved_value", ["approved value", "amount", "cost", "value", "expenses", "spend"]),
+                    ("deaths", ["deaths", "mortality"]),
+                    ("readmissions", ["readmissions"]),
+                    ("avg_age", ["age", "avg age", "average age"]),
+                    ("avg_stay", ["length of stay", "stay", "avg stay", "average stay"]),
+                ]
+
+                metric_field = None
+                for field, keywords in metric_map:
+                    if field in cols and any(k in ql for k in keywords):
+                        metric_field = field
+                        break
+
+                # Aggregation function
+                aggregate = None
+                if wants_count:
+                    aggregate = "count"
+                elif wants_avg:
+                    aggregate = "mean"
+                elif wants_sum:
+                    aggregate = "sum"
+                else:
+                    # Default sensible aggregation for numeric metrics
+                    aggregate = "sum" if metric_field else "count"
+
+                return {
+                    "group_field": group_field,
+                    "metric_field": metric_field,
+                    "aggregate": aggregate,
+                }
+
+            async def _llm_refine_chart_intent(df: pd.DataFrame, q: str, openai_service) -> dict | None:
+                """
+                Ask the LLM to propose group_field, metric_field, and aggregate based on
+                the user query and the available dataframe columns. Returns a dict or None.
+                """
+                try:
+                    # Build a compact schema and sample values to ground choices
+                    column_types = {col: str(dtype) for col, dtype in df.dtypes.items()}
+                    sample_rows = df.head(10).to_dict(orient="records")
+
+                    prompt = {
+                        "role": "user",
+                        "content": f"""
+                        You are a data analysis assistant.
+                        Given the user's query and the available dataframe columns, choose:
+                        1) group_field: the categorical or temporal column to group by
+                        2) metric_field: the numeric column to aggregate (if applicable)
+                        3) aggregate: one of [sum, mean, count]
+
+                        Follow the user's intent strictly (e.g., 'by state', 'over time', 'average', 'count').
+                        Prefer meaningful dimensions present in the columns. If no numeric metric is appropriate,
+                        use count.
+
+                        USER QUERY:
+                        {q}
+
+                        AVAILABLE COLUMNS AND TYPES:
+                        {json.dumps(column_types)}
+
+                        SAMPLE ROWS (first 10):
+                        {json.dumps(sample_rows)}
+
+                        Return ONLY JSON:
+                        {{
+                          "group_field": "..." | null,
+                          "metric_field": "..." | null,
+                          "aggregate": "sum" | "mean" | "count"
+                        }}
+                        """
+                    }
+
+                    resp = await openai_service.client.chat.completions.create(
+                        model="gpt-4o-mini",
+                        messages=[prompt],
+                        temperature=0.1,
+                        response_format={"type": "json_object"}
+                    )
+                    raw = resp.choices[0].message.content or "{}"
+                    choice = json.loads(raw)
+                    group_field = choice.get("group_field")
+                    metric_field = choice.get("metric_field")
+                    aggregate = choice.get("aggregate")
+
+                    # Validate selections exist in df
+                    if group_field and group_field not in df.columns:
+                        group_field = None
+                    if metric_field and metric_field not in df.columns:
+                        metric_field = None
+                    if aggregate not in ["sum", "mean", "count"]:
+                        aggregate = "sum"
+
+                    return {
+                        "group_field": group_field,
+                        "metric_field": metric_field,
+                        "aggregate": aggregate,
+                    }
+                except Exception as e:
+                    print(f"⚠️  LLM chart intent refinement failed: {e}")
+                    return None
+
+            chart_df = None
+            try:
+                if results:
+                    df_tmp = pd.DataFrame(results)
+                    cols = list(df_tmp.columns)
+                    intent = _infer_chart_fields_from_query(query, cols)
+                    group_field = intent.get("group_field")
+                    metric_field = intent.get("metric_field")
+                    aggregate = (intent.get("aggregate") or "sum").lower()
+
+                    # If no group inferred but year exists and the query contains years, use year
+                    if not group_field and "year" in cols and bool(re.findall(r"\b(19\d{2}|20\d{2})\b", query.lower())):
+                        group_field = "year"
+
+                    # If intent is weak or invalid, ask LLM to refine based on columns and samples
+                    if (not group_field) or (metric_field is None and aggregate != "count"):
+                        refined = await _llm_refine_chart_intent(df_tmp, query, openai_service)
+                        if refined:
+                            group_field = refined.get("group_field") or group_field
+                            metric_field = refined.get("metric_field") or metric_field
+                            aggregate = refined.get("aggregate") or aggregate
+
+                    # Single aggregated value (no grouping)
+                    if not group_field:
+                        # Choose metric if missing and aggregation is not count
+                        if not metric_field and aggregate != "count":
+                            for m in ["procedures", "patients", "hospitalizations", "dispensed_units", "approved_value", "readmissions"]:
+                                if m in cols:
+                                    metric_field = m
+                                    break
+                        # Compute single value
+                        if aggregate == "count" or not metric_field:
+                            value = int(len(df_tmp))
+                            label = "Total"
+                        else:
+                            df_tmp[metric_field] = pd.to_numeric(df_tmp[metric_field], errors="coerce")
+                            if aggregate == "sum":
+                                value = float(df_tmp[metric_field].sum())
+                            elif aggregate == "mean":
+                                value = float(df_tmp[metric_field].mean())
+                            else:
+                                value = float(df_tmp[metric_field].sum())
+                            # Use year label if a single year filter was applied
+                            label = str(y_min) if (y_min is not None and y_max is not None and y_min == y_max) else "Total"
+                        chart_df = pd.DataFrame({"label": [label], (metric_field or "count"): [value]})
+                        print(f"📈 Prepared single-value chart: label='{label}' metric='{metric_field or 'count'}' agg='{aggregate}' value={value}")
+                    elif group_field in cols:
+                        if metric_field and metric_field in cols and aggregate != "count":
+                            # numeric aggregation
+                            df_tmp[metric_field] = pd.to_numeric(df_tmp[metric_field], errors="coerce")
+                            chart_df = df_tmp.groupby(group_field)[metric_field].agg(aggregate).reset_index()
+                            chart_df.columns = [group_field, metric_field]
+                            print(f"📈 Prepared chart dataframe: group='{group_field}' metric='{metric_field}' agg='{aggregate}'")
+                        else:
+                            # count aggregation
+                            chart_df = df_tmp.groupby(group_field).size().reset_index(name="count")
+                            print(f"📈 Prepared chart dataframe: group='{group_field}' metric='count' agg='count'")
+                    else:
+                        # Fallback: if year exists and common metrics exist, group by year
+                        fallback_metrics = ["procedures", "patients", "hospitalizations", "dispensed_units", "approved_value"]
+                        if "year" in cols:
+                            for m in fallback_metrics:
+                                if m in cols:
+                                    df_tmp[m] = pd.to_numeric(df_tmp[m], errors="coerce")
+                                    chart_df = df_tmp.groupby("year")[m].sum().reset_index()
+                                    chart_df.columns = ["year", m]
+                                    print(f"📈 Fallback chart dataframe by year metric='{m}'")
+                                    break
+            except Exception as ce:
+                print(f"⚠️  Could not prepare chart dataframe: {ce}")
 
 
         # Step 3: Format results for LLM
@@ -515,8 +794,15 @@ Context from RAG:
                     # Attempt visualization only if applicable and needed
                     try:
                         if needs_visualization:
+                            # Use chart_df if prepared during semantic_records, else fall back to full df
+                            df_for_chart = None
+                            try:
+                                df_for_chart = chart_df if 'chart_df' in locals() and chart_df is not None else df
+                            except Exception:
+                                df_for_chart = df
+
                             # Ensure OpenAI client is available and await async chart builder
-                            chart_config = await _build_auto_chart_config(df, query, openai_service)
+                            chart_config = await _build_auto_chart_config(df_for_chart, query, openai_service)
                             if chart_config:
                                 fig = create_chart(chart_config)
                                 if fig:
