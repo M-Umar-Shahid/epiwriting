@@ -70,7 +70,7 @@ async def execute_semantic_search(
                     rpc_function_name,
                     {
                         "query_embedding": query_embedding,
-                        "match_count": top_k  # Get top_k from each table
+                        "match_count": 500  # Get top_k from each table
                     }
                 ).execute()
                 

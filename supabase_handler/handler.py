@@ -65,7 +65,7 @@ async def handle_supabase_query(
                     You are a query refinement assistant.
                     Goal: rewrite the user's query to be explicit about aggregation (sum/mean/count)
                     and grouping granularity (e.g., by month when a single year is specified, or by year
-                    for multi-year ranges) based on available columns.
+                    for multi-year ranges) based on available columns but only when there is a clear intent to aggregate.
 
                     Rules:
                     - If the user explicitly asks to sum/average/count, keep that intent and prefer a single aggregated value
@@ -77,6 +77,8 @@ async def handle_supabase_query(
                     - Do not invent columns.
                     - Preserve the user's core intent and vocabulary.
                     - Do not specify the table name yourself if it is not in the user query.
+                    - If the query does not ask for records then do not change it leave it as it is
+                    - If the query is for the textual data then don't change it (like give study example or cases using data you have) then do not change it leave it as it is .
                     - Do not invent columns.
 
                     Return ONLY JSON:
@@ -198,7 +200,7 @@ async def handle_supabase_query(
 
             results = await execute_semantic_search(
                 query, 
-                top_k=1000,
+                top_k=2500,
                 return_text=True,
                 text_column="text_representation",
                 selected_tables=selected_tables,
