@@ -76,6 +76,8 @@ async def handle_supabase_query(
                     - Use only columns that exist in the provided inventory.
                     - Do not invent columns.
                     - Preserve the user's core intent and vocabulary.
+                    - Do not specify the table name yourself if it is not in the user query.
+                    - Do not invent columns.
 
                     Return ONLY JSON:
                     {{
