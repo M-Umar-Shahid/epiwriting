@@ -41,6 +41,17 @@ async def handle_supabase_query(
             await loading_msg.send()
             print("✅ Created loading message")
         
+        # Initialize defaults and cap history to avoid oversized prompts
+        results: List[Dict[str, Any]] = []
+        MAX_HISTORY_MESSAGES = 12
+        MAX_HISTORY_CHARS = 12000
+
+        # Prepare compact recent chat history
+        recent_history = (chat_history or [])[-MAX_HISTORY_MESSAGES:]
+        history_text = format_chat_history(recent_history, exclude_last=False) if recent_history else ""
+        if len(history_text) > MAX_HISTORY_CHARS:
+            history_text = history_text[-MAX_HISTORY_CHARS:]
+
         # Step 1: Analyze query to decide between SQL and semantic search, and which tables to use
         print("📊 Step 1: Analyzing query type and table selection...")
         await loading_msg.update()
@@ -211,7 +222,7 @@ async def handle_supabase_query(
             from anthropic import Anthropic
             import os
 
-            claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+            # claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
             
 
             # Step 2: If no text was found, fallback to a generic explanation
@@ -219,46 +230,68 @@ async def handle_supabase_query(
                 loading_msg.content = "💭 No text found, generating helpful explanation..."
                 await loading_msg.update()
 
-                user_prompt = f"""
-                You are a helpful assistant.
-                User query: {query}
-                No text context was found.
-                """
-
                 msg = cl.Message(content="")
                 await msg.send()
 
-                with claude_client.messages.stream(
-                    max_tokens=2000,
+                stream = await openai_service.stream_chat_completion(
+                    messages=messages,
+                    model="gpt-4o",
                     temperature=0.2,
-                    messages=[{"role": "user", "content": user_prompt}],
-                    model="claude-sonnet-4-5",
-                ) as stream:
+                
+                )
+                
+                async for part in stream:
+                    if part.choices and part.choices[0].delta:
+                        delta = part.choices[0].delta.content
+                        if delta:
+                            await msg.stream_token(delta)
 
-                    for text in stream.text_stream:
-                        if text:
-                            await msg.stream_token(text)
-
+                # ---- Final update ----
                 await msg.update()
                 await loading_msg.remove()
                 return
+
+                # with claude_client.messages.stream(
+                #     max_tokens=2000,
+                #     temperature=0.2,
+                #     messages=[{"role": "user", "content": user_prompt}],
+                #     model="claude-sonnet-4-5",
+                # ) as stream:
+
+                #     for text in stream.text_stream:
+                #         if text:
+                #             await msg.stream_token(text)
+
+                # await msg.update()
+                # await loading_msg.remove()
+                # return
 
 
             # Step 3: Generate AI-written answer using the text context
             loading_msg.content = "🧠 Summarizing context..."
             await loading_msg.update()
 
-            # Format chat history
-            history_text = format_chat_history(chat_history, exclude_last=True) if chat_history else ""
+            # Use the capped history_text computed earlier
+            # (Avoid reformatting and exceeding model context limits)
+            # history_text already contains recent messages and is char-capped
             
             # Get current date for context
             from datetime import datetime
             current_date = datetime.now()
             current_year = current_date.year
             
-            # Extract context from results (if any)
+            # Extract context from results (capped to avoid oversized prompts)
+            MAX_CONTEXT_RECORDS = 25
+            MAX_CONTEXT_CHARS = 20000
             if results:
-                context = "\n\n".join([r["text"] for r in results])
+                texts = []
+                for r in results[:MAX_CONTEXT_RECORDS]:
+                    t = r.get("text") if isinstance(r, dict) else None
+                    if t:
+                        texts.append(t)
+                context = "\n\n".join(texts)
+                if len(context) > MAX_CONTEXT_CHARS:
+                    context = context[:MAX_CONTEXT_CHARS] + "\n\n..."
             else:
                 context = "No context was found in the database."
             
@@ -315,20 +348,37 @@ Context from RAG:
             {context}
             """
 
-            with claude_client.messages.stream(
-                max_tokens=2000,
+            stream = await openai_service.stream_chat_completion(
+                messages=messages,
+                model="gpt-4o",
                 temperature=0.2,
-                messages=[{"role": "user", "content": user_prompt}],
-                model="claude-sonnet-4-5",
-            ) as stream:
+            )
+            
+            async for part in stream:
+                    if part.choices and part.choices[0].delta:
+                        delta = part.choices[0].delta.content
+                        if delta:
+                            await msg.stream_token(delta)
 
-                for text in stream.text_stream:
-                    if text:
-                        await msg.stream_token(text)
-
+            # ---- Final update ----
             await msg.update()
             await loading_msg.remove()
             return
+
+            # with claude_client.messages.stream(
+            #     max_tokens=2000,
+            #     temperature=0.2,
+            #     messages=[{"role": "user", "content": user_prompt}],
+            #     model="claude-sonnet-4-5",
+            # ) as stream:
+
+            #     for text in stream.text_stream:
+            #         if text:
+            #             await msg.stream_token(text)
+
+            # await msg.update()
+            # await loading_msg.remove()
+            # return
 
         elif query_type == "semantic_records":
             print("🧠 Step 2: Executing semantic RECORD search...")
