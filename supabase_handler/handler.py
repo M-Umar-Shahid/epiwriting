@@ -12,6 +12,11 @@ from utils.chart_utils import create_chart
 from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
 from supabase_handler.semantic_search import execute_semantic_search
+from supabase_handler.query_context import (
+    detect_reference_to_previous_data,
+    extract_previous_query_context,
+    extract_query_parameters_from_text
+)
 from services.openai import get_openai_service
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
@@ -52,23 +57,141 @@ async def handle_supabase_query(
         if len(history_text) > MAX_HISTORY_CHARS:
             history_text = history_text[-MAX_HISTORY_CHARS:]
 
-        # Step 1: Analyze query to decide between SQL and semantic search, and which tables to use
-        print("📊 Step 1: Analyzing query type and table selection...")
-        await loading_msg.update()
-        
         # Discover available tables for this disease
         from supabase_handler.table_discovery import discover_tables_for_disease
         available_tables = discover_tables_for_disease(disease_name)
 
+        # Step 0: Check if query references previous data/records
+        references_previous_data = detect_reference_to_previous_data(query)
+        previous_query_context = None
+        previous_results = None
+        
+        if references_previous_data:
+            print("🔍 Detected reference to previous data/records")
+            loading_msg.content = "🔍 Identifying previous query context..."
+            await loading_msg.update()
+            
+            # Try to get previous query context from chat history
+            previous_query_context = await extract_previous_query_context(
+                query, chat_history, disease_name
+            )
+            
+            if previous_query_context:
+                original_query = previous_query_context.get("original_query")
+                print(f"📋 Found previous query: '{original_query[:100]}...'")
+                
+                # Extract parameters from the previous query
+                loading_msg.content = "🔍 Extracting previous query parameters..."
+                await loading_msg.update()
+                
+                previous_params = await extract_query_parameters_from_text(
+                    original_query,
+                    disease_name=disease_name,
+                    available_tables=available_tables
+                )
+                
+                print(f"📊 Previous query parameters: {previous_params}")
+                
+                # Re-fetch the data using the previous query parameters
+                loading_msg.content = "🔄 Re-fetching previous records..."
+                await loading_msg.update()
+                
+                previous_query_type = previous_params.get("query_type")
+                previous_tables = previous_params.get("selected_tables")
+                previous_filters = previous_params.get("filters", {})
+                
+                # Re-execute the previous query to get the data
+                if previous_query_type == "sql":
+                    print("📊 Re-executing SQL query from previous context...")
+                    previous_results = await execute_sql_query(
+                        original_query,
+                        selected_tables=previous_tables,
+                        available_tables=available_tables
+                    )
+                    print(f"✅ Re-fetched {len(previous_results)} records from previous query")
+                elif previous_query_type == "semantic_records":
+                    print("🧠 Re-executing semantic record search from previous context...")
+                    previous_results = await execute_semantic_search(
+                        original_query,
+                        top_k=1000,
+                        return_text=False,
+                        selected_tables=previous_tables,
+                        available_tables=available_tables
+                    )
+                    print(f"✅ Re-fetched {len(previous_results)} records from previous query")
+                else:
+                    print(f"⚠️  Previous query type '{previous_query_type}' not supported for re-fetching")
+            else:
+                # Try to get from user session (stored metadata)
+                print("🔍 Checking user session for previous query metadata...")
+                session_key = "last_query_metadata"
+                stored_metadata = cl.user_session.get(session_key)
+                
+                if stored_metadata:
+                    print(f"📋 Found stored query metadata: {stored_metadata.get('original_query', '')[:100]}...")
+                    previous_params = stored_metadata.get("parameters", {})
+                    original_query = stored_metadata.get("original_query", "")
+                    
+                    # Re-fetch using stored parameters
+                    loading_msg.content = "🔄 Re-fetching previous records..."
+                    await loading_msg.update()
+                    
+                    previous_query_type = previous_params.get("query_type")
+                    previous_tables = previous_params.get("selected_tables")
+                    
+                    if previous_query_type == "sql":
+                        previous_results = await execute_sql_query(
+                            original_query,
+                            selected_tables=previous_tables,
+                            available_tables=available_tables
+                        )
+                    elif previous_query_type == "semantic_records":
+                        previous_results = await execute_semantic_search(
+                            original_query,
+                            top_k=1000,
+                            return_text=False,
+                            selected_tables=previous_tables,
+                            available_tables=available_tables
+                        )
+                    
+                    if previous_results:
+                        print(f"✅ Re-fetched {len(previous_results)} records from stored metadata")
+                else:
+                    print("⚠️  Could not find previous query context in history or session")
+
+        # Step 1: Analyze query to decide between SQL and semantic search, and which tables to use
+        print("📊 Step 1: Analyzing query type and table selection...")
+        await loading_msg.update()
+
         # Optional pre-step: refine user query using LLM with column context
         async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
             try:
-                # Build compact columns inventory across tables
+                from supabase_handler.service import SupabaseService
+                client = SupabaseService.get_client()
+                
+                # Build compact columns inventory and sample data across tables
                 table_columns = {}
+                table_samples = {}
+                
                 for t in tables_ctx or []:
                     name = t.get("table_name") or t.get("schema_name") or "unknown"
                     cols = t.get("columns") or []
                     table_columns[name] = cols
+                    
+                    # Fetch sample data (head 3-5 records) to show actual data format
+                    try:
+                        sample_response = client.table(name).select("*").limit(5).execute()
+                        if sample_response.data and len(sample_response.data) > 0:
+                            # Remove embedding and large text fields from samples
+                            cleaned_samples = []
+                            for record in sample_response.data[:3]:  # Limit to 3 samples
+                                cleaned = {k: v for k, v in record.items() 
+                                          if k not in ["procedure_embedding", "text_representation", "created_at"]}
+                                cleaned_samples.append(cleaned)
+                            table_samples[name] = cleaned_samples
+                    except Exception as e:
+                        print(f"⚠️  Could not fetch sample data for {name}: {e}")
+                        table_samples[name] = []
 
                 prompt = {
                     "role": "user",
@@ -77,6 +200,26 @@ async def handle_supabase_query(
                     Goal: rewrite the user's query to be explicit about aggregation (sum/mean/count)
                     and grouping granularity (e.g., by month when a single year is specified, or by year
                     for multi-year ranges) based on available columns but only when there is a clear intent to aggregate.
+
+                    CRITICAL DATA FORMAT RULES (MUST FOLLOW):
+                    All text fields in the database are stored in LOWERCASE and WITHOUT DIACRITICS/ACCENTS.
+                    When refining the query, ensure that any region, state, month, or other text field references
+                    follow this format:
+                    - Region names: "southeast" (NOT "Southeast" or "Southeast")
+                    - State names: "sp" (NOT "SP" or "São Paulo")
+                    - Month names: "april" (NOT "April" or "Abril")
+                    - Gender values: "f" for female, "m" for male (NOT "female" or "male")
+                    - All text values must be lowercase and without accents
+                    - Examples:
+                      * "Southeast region" → "southeast region"
+                      * "São Paulo" → "sao paulo" or "sp"
+                      * "April" → "april"
+                      * "Northeast" → "northeast"
+                      * "female" → "f"
+                      * "male" → "m"
+
+                    IMPORTANT: Look at the SAMPLE DATA below to understand the exact format of values in the database.
+                    Use the sample data to match the exact format (e.g., if gender is "f" in samples, use "f" not "female").
 
                     Rules:
                     - If the user explicitly asks to sum/average/count, keep that intent and prefer a single aggregated value
@@ -91,6 +234,7 @@ async def handle_supabase_query(
                     - If the query does not ask for records then do not change it leave it as it is
                     - If the query is for the textual data then don't change it (like give study example or cases using data you have) then do not change it leave it as it is .
                     - Do not invent columns.
+                    - IMPORTANT: When mentioning regions, states, months, gender, or any text fields, use the EXACT format shown in the sample data below.
 
                     Return ONLY JSON:
                     {{
@@ -101,7 +245,10 @@ async def handle_supabase_query(
                     {q}
 
                     AVAILABLE TABLE COLUMNS:
-                    {json.dumps(table_columns)}
+                    {json.dumps(table_columns, indent=2)}
+
+                    SAMPLE DATA (showing actual data format from database):
+                    {json.dumps(table_samples, indent=2)}
                     """
                 }
 
@@ -137,8 +284,152 @@ async def handle_supabase_query(
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
         
-        # Step 2: Execute appropriate query
-        if query_type == "sql":
+        # Step 2: Execute appropriate query (or use previous results if available)
+        if previous_results is not None:
+            # Use the re-fetched previous results
+            print("📊 Using re-fetched previous results for new query processing...")
+            results = previous_results
+            
+            # Extract filters from the NEW query to apply to previous results
+            print("🔍 Extracting filters from new query to apply to previous results...")
+            loading_msg.content = "🔍 Extracting filters from new query..."
+            await loading_msg.update()
+            
+            new_query_params = await extract_query_parameters_from_text(
+                query,
+                disease_name=disease_name,
+                available_tables=available_tables
+            )
+            new_filters = new_query_params.get("filters", {})
+            
+            # Apply new filters to previous results (post-filtering)
+            if new_filters:
+                print(f"🔎 Applying new filters to previous results: {new_filters}")
+                loading_msg.content = "🔎 Applying filters to previous data..."
+                await loading_msg.update()
+                
+                filtered_results = []
+                for record in results:
+                    match = True
+                    
+                    # Apply state filter
+                    if new_filters.get("state"):
+                        state_value = new_filters["state"]
+                        record_state = record.get("state", "").lower() if record.get("state") else ""
+                        if isinstance(state_value, list):
+                            if record_state not in [s.lower() for s in state_value]:
+                                match = False
+                        elif record_state != str(state_value).lower():
+                            match = False
+                    
+                    # Apply region filter
+                    if match and new_filters.get("region"):
+                        region_value = str(new_filters["region"]).lower()
+                        record_region = record.get("region", "").lower() if record.get("region") else ""
+                        if record_region != region_value:
+                            match = False
+                    
+                    # Apply year filter
+                    if match and new_filters.get("year"):
+                        year_filter = new_filters["year"]
+                        record_year = record.get("year")
+                        if record_year is not None:
+                            if isinstance(year_filter, dict):
+                                if "gte" in year_filter and record_year < year_filter["gte"]:
+                                    match = False
+                                if "lte" in year_filter and record_year > year_filter["lte"]:
+                                    match = False
+                            elif isinstance(year_filter, int) and record_year != year_filter:
+                                match = False
+                        else:
+                            match = False
+                    
+                    # Apply month filter
+                    if match and new_filters.get("month"):
+                        month_value = str(new_filters["month"]).lower()
+                        record_month = record.get("month", "").lower() if record.get("month") else ""
+                        if record_month != month_value:
+                            match = False
+                    
+                    # Apply gender filter
+                    if match and new_filters.get("gender"):
+                        gender_value = str(new_filters["gender"]).lower()
+                        # Normalize gender value
+                        if gender_value in ["female", "f"]:
+                            gender_value = "f"
+                        elif gender_value in ["male", "m"]:
+                            gender_value = "m"
+                        record_gender = record.get("gender", "").lower() if record.get("gender") else ""
+                        if record_gender != gender_value:
+                            match = False
+                    
+                    # Apply specialty filter
+                    if match and new_filters.get("specialty"):
+                        specialty_value = str(new_filters["specialty"]).lower()
+                        record_specialty = record.get("specialty", "").lower() if record.get("specialty") else ""
+                        if specialty_value not in record_specialty and record_specialty not in specialty_value:
+                            match = False
+                    
+                    # Apply procedure filter
+                    if match and new_filters.get("procedure"):
+                        procedure_value = str(new_filters["procedure"]).lower()
+                        record_procedure = record.get("procedure", "").lower() if record.get("procedure") else ""
+                        record_main_procedure = record.get("main_procedure", "").lower() if record.get("main_procedure") else ""
+                        if procedure_value not in record_procedure and procedure_value not in record_main_procedure:
+                            match = False
+                    
+                    if match:
+                        filtered_results.append(record)
+                
+                results = filtered_results
+                print(f"✅ Applied filters: {len(results)} records remain (from {len(previous_results)} original records)")
+            else:
+                print("ℹ️  No additional filters found in new query, using all previous results")
+            
+            # Still analyze the new query to determine what user wants to do with the data
+            # (e.g., create charts, analyze, etc.)
+            new_query_type, _, new_needs_visualization = await analyze_query_type(
+                query,
+                disease_name=disease_name,
+                available_tables=available_tables
+            )
+            # Update needs_visualization based on new query intent
+            needs_visualization = new_needs_visualization
+            print(f"✅ New query analysis: type={new_query_type}, needs_visualization={needs_visualization}")
+            
+            # Generate narrative if needed (similar to SQL query flow)
+            if results:
+                print("🧠 Generating narrative response for query on previous data...")
+                loading_msg.content = "🤖 Analyzing patterns and generating insights..."
+                await loading_msg.update()
+                
+                try:
+                    # Extract insights from records
+                    insights = extract_insights_from_records(results)
+                    print(f"✅ Insights extracted: {len(insights)} characters")
+                    
+                    # Get top K records for context (limit to avoid token overflow)
+                    TOP_K_FOR_LLM = 1000
+                    top_records = results[:TOP_K_FOR_LLM]
+                    
+                    # Generate narrative response using GPT (streaming)
+                    print("📝 Calling GPT to generate narrative...")
+                    narrative_generated = await generate_hybrid_narrative(
+                        query=query,
+                        insights=insights,
+                        top_records=top_records,
+                        total_records=len(results)
+                    )
+                    
+                    if narrative_generated:
+                        print("✅ Narrative response generated and displayed")
+                    else:
+                        print("⚠️  Narrative generation failed - no narrative to display")
+                except Exception as e:
+                    print(f"❌ Error in narrative generation flow: {e}")
+                    import traceback
+                    traceback.print_exc()
+        elif query_type == "sql":
             print("📊 Step 2: Executing SQL query...")
             loading_msg.content = "🔍 Searching database records..."
             await loading_msg.update()
@@ -897,6 +1188,28 @@ Context from RAG:
                 traceback.print_exc()
         
     
+        # Store query metadata in user session for future reference
+        if results and len(results) > 0:
+            try:
+                # Extract current query parameters
+                current_params = {
+                    "query_type": query_type,
+                    "selected_tables": selected_tables,
+                    "filters": {},  # Could extract filters if needed
+                    "needs_visualization": needs_visualization
+                }
+                
+                # Store in user session
+                metadata = {
+                    "original_query": query,
+                    "parameters": current_params,
+                    "result_count": len(results)
+                }
+                cl.user_session.set("last_query_metadata", metadata)
+                print(f"💾 Stored query metadata for future reference")
+            except Exception as e:
+                print(f"⚠️  Failed to store query metadata: {e}")
+        
         # Remove loading message
         try:
             await loading_msg.remove()

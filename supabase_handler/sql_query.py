@@ -243,9 +243,10 @@ CRITICAL: Distinguish between asking for RECORDS vs asking for AGGREGATIONS:
 Return a JSON object with filters and aggregation instructions:
 {{
     "state": "state abbreviation(s) in LOWERCASE or null",
-    "region": "region name or null",
+    "region": "region name in LOWERCASE (e.g., 'southeast', 'northeast', 'south', 'north', 'midwest') or null",
     "year": {{"gte": min_year, "lte": max_year}} or null,
-    "month": "month name or null",
+    "month": "month name in LOWERCASE or null",
+    "gender": "gender value in LOWERCASE ('f' for female, 'm' for male) or null",
     "limit": number of results or null (if null, will fetch all records),
     "aggregations": {{
         "needed": true/false,
@@ -296,9 +297,18 @@ CRITICAL RULES:
    - Use a single integer for a specific year
    - If no year is mentioned, set "year" to null
 
-3. REGION AND MONTH:
+3. REGION, MONTH, AND GENDER:
    - Extract region names if mentioned
+   - ALL region values in the database are stored in LOWERCASE (e.g., "southeast", "northeast", "south", "north", "midwest")
+   - You MUST convert any region names to lowercase (e.g., "Southeast" → "southeast", "Northeast" → "northeast")
    - Extract month names if mentioned
+   - ALL month values in the database are stored in LOWERCASE (e.g., "april", "january", "march")
+   - You MUST convert any month names to lowercase (e.g., "April" → "april", "January" → "january")
+   - Extract gender if mentioned
+   - ALL gender values in the database are stored as SINGLE LOWERCASE LETTERS: "f" for female, "m" for male
+   - You MUST convert any gender mentions to the single letter format:
+     * "female", "Female", "FEMALE", "F" → "f"
+     * "male", "Male", "MALE", "M" → "m"
    - If not mentioned, set to null
 
 4. LIMIT:
@@ -323,6 +333,18 @@ Examples (assuming current year is {current_year}):
 
 - "All records from Minas Gerais"
   -> {{"state": "mg", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "give me year by year for southeast region"
+  -> {{"region": "southeast", "limit": null, "aggregations": {{"needed": true, "group_by": ["year"], "metrics": [{{"field": "hospitalizations", "function": "sum"}}]}}}}
+
+- "Show me data for Southeast region"
+  -> {{"region": "southeast", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "Show me records for female patients"
+  -> {{"gender": "f", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "Give me data for male patients in São Paulo"
+  -> {{"state": "sp", "gender": "m", "limit": null, "aggregations": {{"needed": false}}}}
 
 - "give me the avg_hosp_amount records only from 2016. Give me all the records"
   -> {{"year": {{"gte": 2016, "lte": 2016}}, "limit": null, "aggregations": {{"needed": false}}}}
@@ -395,8 +417,10 @@ Examples (assuming current year is {current_year}):
                     query_params["filters"].append(f"state = '{state_value}'")
             
             if filters.get("region"):
-                query = query.eq("region", filters["region"])
-                query_params["filters"].append(f"region = '{filters['region']}'")
+                # Ensure lowercase to match database storage (all text fields are lowercase)
+                region_value = ensure_lowercase(filters["region"])
+                query = query.eq("region", region_value)
+                query_params["filters"].append(f"region = '{region_value}'")
             
             if filters.get("year"):
                 year_filter = filters["year"]
@@ -412,8 +436,26 @@ Examples (assuming current year is {current_year}):
                     query_params["filters"].append(f"year = {year_filter}")
             
             if filters.get("month"):
-                query = query.eq("month", filters["month"])
-                query_params["filters"].append(f"month = '{filters['month']}'")
+                # Ensure lowercase to match database storage (all text fields are lowercase)
+                month_value = ensure_lowercase(filters["month"])
+                query = query.eq("month", month_value)
+                query_params["filters"].append(f"month = '{month_value}'")
+            
+            if filters.get("gender"):
+                # Gender is stored as single lowercase letter: "f" or "m"
+                # Normalize to single letter format
+                gender_value = filters["gender"]
+                if isinstance(gender_value, str):
+                    gender_value = gender_value.lower().strip()
+                    # Convert "female" to "f", "male" to "m"
+                    if gender_value in ["female", "f"]:
+                        gender_value = "f"
+                    elif gender_value in ["male", "m"]:
+                        gender_value = "m"
+                    # If it's already "f" or "m", keep it
+                    if gender_value in ["f", "m"]:
+                        query = query.eq("gender", gender_value)
+                        query_params["filters"].append(f"gender = '{gender_value}'")
             
             # Check if aggregations are needed
             aggregations = filters.get("aggregations", {})
@@ -488,7 +530,9 @@ Examples (assuming current year is {current_year}):
                             batch_query = batch_query.eq("state", state_value)
                     
                     if filters.get("region"):
-                        batch_query = batch_query.eq("region", filters["region"])
+                        # Ensure lowercase to match database storage
+                        region_value = ensure_lowercase(filters["region"])
+                        batch_query = batch_query.eq("region", region_value)
                     
                     if filters.get("year"):
                         year_filter = filters["year"]
@@ -501,7 +545,23 @@ Examples (assuming current year is {current_year}):
                             batch_query = batch_query.eq("year", year_filter)
                     
                     if filters.get("month"):
-                        batch_query = batch_query.eq("month", filters["month"])
+                        # Ensure lowercase to match database storage
+                        month_value = ensure_lowercase(filters["month"])
+                        batch_query = batch_query.eq("month", month_value)
+                    
+                    if filters.get("gender"):
+                        # Gender is stored as single lowercase letter: "f" or "m"
+                        gender_value = filters["gender"]
+                        if isinstance(gender_value, str):
+                            gender_value = gender_value.lower().strip()
+                            # Convert "female" to "f", "male" to "m"
+                            if gender_value in ["female", "f"]:
+                                gender_value = "f"
+                            elif gender_value in ["male", "m"]:
+                                gender_value = "m"
+                            # If it's already "f" or "m", keep it
+                            if gender_value in ["f", "m"]:
+                                batch_query = batch_query.eq("gender", gender_value)
                     
                     # Calculate how many records we can still fetch in this batch
                     remaining_slots = MAX_RECORDS - len(results)
