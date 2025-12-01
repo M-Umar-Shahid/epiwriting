@@ -13,7 +13,7 @@ async def analyze_query_type(
     query: str, 
     disease_name: str = "",
     available_tables: Optional[List[Dict[str, Any]]] = None
-) -> tuple[Literal["sql", "semantic_text", "semantic_records"], List[str], bool]:
+) -> tuple[Literal["sql", "semantic_text"], List[str], bool]:
     """
     Use GPT to analyze query and decide between SQL query or semantic search, and which tables to query
     
@@ -60,41 +60,42 @@ async def analyze_query_type(
 
     print("  OpenAI service available, calling GPT for analysis...")
 
-    # Deterministic fast-path: procedure-driven queries should use semantic similarity on records
-    q_lower = query.lower()
-    mentions_outpatient = any(k in q_lower for k in ["outpatient", "outpatients"])
-    mentions_procedure = any(k in q_lower for k in ["procedure", "procedures", "radiography", "x-ray", "tomography", "endoscopy", "ultrasound"]) or \
-        (":" in q_lower and len(q_lower.split(":")[-1].strip()) > 0)
+    # COMMENTED OUT: Deterministic fast-path: procedure-driven queries should use semantic similarity on records
+    # q_lower = query.lower()
+    # mentions_outpatient = any(k in q_lower for k in ["outpatient", "outpatients"])
+    # mentions_procedure = any(k in q_lower for k in ["procedure", "procedures", "radiography", "x-ray", "tomography", "endoscopy", "ultrasound"]) or \
+    #     (":" in q_lower and len(q_lower.split(":")[-1].strip()) > 0)
 
     # Visualization intent heuristics
-    viz_intent = any(k in q_lower for k in ["chart", "graph", "plot", "trend", "year by year", "over time"])
+    viz_intent = any(k in query.lower() for k in ["chart", "graph", "plot", "trend", "year by year", "over time"])
 
-    if mentions_procedure:
-        # Prefer outpatients if requested, else include relevant tables that carry procedure embeddings
-        available_table_names = [t["table_name"] for t in available_tables]
-        candidates = []
-        if mentions_outpatient and "crohns_outpatients" in available_table_names:
-            candidates = ["crohns_outpatients"]
-        else:
-            # Fall back to any tables that likely have procedure embeddings
-            for name in ["crohns_outpatients", "crohns_hospitalizations"]:
-                if name in available_table_names:
-                    candidates.append(name)
+    # COMMENTED OUT: semantic_records fast-path logic
+    # if mentions_procedure:
+    #     # Prefer outpatients if requested, else include relevant tables that carry procedure embeddings
+    #     available_table_names = [t["table_name"] for t in available_tables]
+    #     candidates = []
+    #     if mentions_outpatient and "crohns_outpatients" in available_table_names:
+    #         candidates = ["crohns_outpatients"]
+    #     else:
+    #         # Fall back to any tables that likely have procedure embeddings
+    #         for name in ["crohns_outpatients", "crohns_hospitalizations"]:
+    #             if name in available_table_names:
+    #                 candidates.append(name)
 
-        if candidates:
-            print("  ✅ Fast-path: Using semantic_records due to procedure intent")
-            return "semantic_records", candidates, viz_intent
+    #     if candidates:
+    #         print("  ✅ Fast-path: Using semantic_records due to procedure intent")
+    #         return "semantic_records", candidates, viz_intent
     
     # Get current date for context
     current_date = datetime.now()
     current_year = current_date.year
     
-    # Build table descriptions section
-    table_descriptions = []
+    # Build table information section (without columns)
+    table_info_sections = []
     for table in available_tables:
-        table_descriptions.append(f"- **{table['table_name']}**: {table['description']}")
+        table_info_sections.append(f"- **{table['table_name']}**")
     
-    tables_section = "\n".join(table_descriptions) if table_descriptions else "No tables available."
+    tables_section = "\n".join(table_info_sections) if table_info_sections else "No tables available."
     
     prompt = f"""Analyze the following user query and determine:
 1. The best query method (SQL vs semantic search)
@@ -237,7 +238,7 @@ Return ONLY JSON like:
         query_type = result.get("query_type", "sql").lower()
         needs_visualisation = bool(result.get("needs_visualisation", False))
         
-        if query_type not in ["sql" , "semantic_text", "semantic_records"]:
+        if query_type not in ["sql", "semantic_text"]:
             print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
             print("-"*80 + "\n")
             return "sql", [t["table_name"] for t in available_tables], False
