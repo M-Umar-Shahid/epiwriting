@@ -272,20 +272,31 @@ async def handle_supabase_query(
             print("✨ Using refined query from LLM for analysis")
             query = refined_query
 
-        query_type, selected_tables, needs_visualization = await analyze_query_type(
-            query, 
-            disease_name=disease_name,
-            available_tables=available_tables
-        )
-        print(f"✅ Query type determined: {query_type}")
-        print(f"✅ Selected tables: {selected_tables}")
-
-
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
         
         # Step 2: Execute appropriate query (or use previous results if available)
         if previous_results is not None:
+            # When we have previous_results, use the tables from the previous query
+            # Get previous query parameters from context or stored metadata
+            if previous_query_context:
+                previous_params = await extract_query_parameters_from_text(
+                    previous_query_context.get("original_query", ""),
+                    disease_name=disease_name,
+                    available_tables=available_tables
+                )
+            else:
+                # Get from stored metadata
+                stored_metadata = cl.user_session.get("last_query_metadata")
+                if stored_metadata:
+                    previous_params = stored_metadata.get("parameters", {})
+                else:
+                    previous_params = {}
+            
+            # Use previous query's table selection and query type
+            query_type = previous_params.get("query_type", "sql")
+            selected_tables = previous_params.get("selected_tables", [])
+            print(f"✅ Using previous query context: type={query_type}, tables={selected_tables}")
             # Use the re-fetched previous results
             print("📊 Using re-fetched previous results for new query processing...")
             results = previous_results
@@ -386,16 +397,14 @@ async def handle_supabase_query(
             else:
                 print("ℹ️  No additional filters found in new query, using all previous results")
             
-            # Still analyze the new query to determine what user wants to do with the data
-            # (e.g., create charts, analyze, etc.)
-            new_query_type, _, new_needs_visualization = await analyze_query_type(
+            # Analyze the new query ONLY to determine visualization intent (not table selection)
+            # We already have the tables from previous query
+            _, _, needs_visualization = await analyze_query_type(
                 query,
                 disease_name=disease_name,
                 available_tables=available_tables
             )
-            # Update needs_visualization based on new query intent
-            needs_visualization = new_needs_visualization
-            print(f"✅ New query analysis: type={new_query_type}, needs_visualization={needs_visualization}")
+            print(f"✅ New query analysis: needs_visualization={needs_visualization}")
             
             # Generate narrative if needed (similar to SQL query flow)
             if results:
@@ -429,12 +438,25 @@ async def handle_supabase_query(
                     print(f"❌ Error in narrative generation flow: {e}")
                     import traceback
                     traceback.print_exc()
-        elif query_type == "sql":
-            print("📊 Step 2: Executing SQL query...")
-            loading_msg.content = "🔍 Searching database records..."
+        else:
+            # No previous results - analyze the new query to determine query type and table selection
+            print("📊 Step 1: Analyzing query type and table selection...")
             await loading_msg.update()
-            results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
-            print(f"✅ SQL query executed. Results: {len(results)} records")
+            
+            query_type, selected_tables, needs_visualization = await analyze_query_type(
+                query, 
+                disease_name=disease_name,
+                available_tables=available_tables
+            )
+            print(f"✅ Query type determined: {query_type}")
+            print(f"✅ Selected tables: {selected_tables}")
+            
+            if query_type == "sql":
+                print("📊 Step 2: Executing SQL query...")
+                loading_msg.content = "🔍 Searching database records..."
+                await loading_msg.update()
+                results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
+                print(f"✅ SQL query executed. Results: {len(results)} records")
             
             # Check if results are aggregate results
             is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
@@ -490,57 +512,57 @@ async def handle_supabase_query(
                         print(f"❌ Error in narrative generation flow: {e}")
                         import traceback
                         traceback.print_exc()
-        elif query_type == "semantic_text":
-            print("🧠 Step 2: Executing semantic TEXT search...")
-            loading_msg.content = "🔍 Gathering relevant context..."
-            await loading_msg.update()
-
-            # Get selected tables from query analyzer
-            from supabase_handler.table_discovery import discover_tables_for_disease
-            if not available_tables:
-                available_tables = discover_tables_for_disease(disease_name)
-
-            results = await execute_semantic_search(
-                query, 
-                top_k=2500,
-                return_text=True,
-                text_column="text_representation",
-                selected_tables=selected_tables,
-                available_tables=available_tables
-            )
-
-            # If nothing found — fallback
-            from anthropic import Anthropic
-            import os
-
-            # claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-            
-
-            # Step 2: If no text was found, fallback to a generic explanation
-            if not results:
-                loading_msg.content = "💭 No text found, generating helpful explanation..."
+            elif query_type == "semantic_text":
+                print("🧠 Step 2: Executing semantic TEXT search...")
+                loading_msg.content = "🔍 Gathering relevant context..."
                 await loading_msg.update()
 
-                msg = cl.Message(content="")
-                await msg.send()
+                # Get selected tables from query analyzer
+                from supabase_handler.table_discovery import discover_tables_for_disease
+                if not available_tables:
+                    available_tables = discover_tables_for_disease(disease_name)
 
-                stream = await openai_service.stream_chat_completion(
-                    messages=messages,
-                    model="gpt-4o",
-                    temperature=0.2,
-                
+                results = await execute_semantic_search(
+                    query, 
+                    top_k=2500,
+                    return_text=True,
+                    text_column="text_representation",
+                    selected_tables=selected_tables,
+                    available_tables=available_tables
                 )
-                
-                async for part in stream:
-                    if part.choices and part.choices[0].delta:
-                        delta = part.choices[0].delta.content
-                        if delta:
-                            await msg.stream_token(delta)
 
-                # ---- Final update ----
-                await msg.update()
-                await loading_msg.remove()
-                return
+                # If nothing found — fallback
+                from anthropic import Anthropic
+                import os
+
+                # claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+                
+
+                # Step 2: If no text was found, fallback to a generic explanation
+                if not results:
+                    loading_msg.content = "💭 No text found, generating helpful explanation..."
+                    await loading_msg.update()
+
+                    msg = cl.Message(content="")
+                    await msg.send()
+
+                    stream = await openai_service.stream_chat_completion(
+                        messages=messages,
+                        model="gpt-4o",
+                        temperature=0.2,
+                    
+                    )
+                    
+                    async for part in stream:
+                        if part.choices and part.choices[0].delta:
+                            delta = part.choices[0].delta.content
+                            if delta:
+                                await msg.stream_token(delta)
+
+                    # ---- Final update ----
+                    await msg.update()
+                    await loading_msg.remove()
+                    return
 
                 # with claude_client.messages.stream(
                 #     max_tokens=2000,
@@ -558,48 +580,48 @@ async def handle_supabase_query(
                 # return
 
 
-            # Step 3: Generate AI-written answer using the text context
-            loading_msg.content = "🧠 Summarizing context..."
-            await loading_msg.update()
+                # Step 3: Generate AI-written answer using the text context
+                loading_msg.content = "🧠 Summarizing context..."
+                await loading_msg.update()
 
-            # Use the capped history_text computed earlier
-            # (Avoid reformatting and exceeding model context limits)
-            # history_text already contains recent messages and is char-capped
-            
-            # Get current date for context
-            from datetime import datetime
-            current_date = datetime.now()
-            current_year = current_date.year
-            
-            # Extract context from results (capped to avoid oversized prompts)
-            MAX_CONTEXT_RECORDS = 25
-            MAX_CONTEXT_CHARS = 20000
-            if results:
-                texts = []
-                for r in results[:MAX_CONTEXT_RECORDS]:
-                    t = r.get("text") if isinstance(r, dict) else None
-                    if t:
-                        texts.append(t)
-                context = "\n\n".join(texts)
-                if len(context) > MAX_CONTEXT_CHARS:
-                    context = context[:MAX_CONTEXT_CHARS] + "\n\n..."
-            else:
-                context = "No context was found in the database."
-            
-            # Hardcoded list of all available datasets for Crohn's Disease
-            dataset_names = [
-                'EW Hospitalizations',
-                'EW ANS Hospitalizations',
-                'EW Outpatients',
-                'EW Out Specialty',
-                'EW Outpatients Drug Distribution'
-            ]
-            
-            datasets_text = "\n".join([f"- **{ds}**" for ds in dataset_names])
-            
-            # Build system prompt with base prompt, date context, and formatted sections
-            base_prompt = get_base_system_prompt()
-            system_prompt = f"""{base_prompt}
+                # Use the capped history_text computed earlier
+                # (Avoid reformatting and exceeding model context limits)
+                # history_text already contains recent messages and is char-capped
+                
+                # Get current date for context
+                from datetime import datetime
+                current_date = datetime.now()
+                current_year = current_date.year
+                
+                # Extract context from results (capped to avoid oversized prompts)
+                MAX_CONTEXT_RECORDS = 25
+                MAX_CONTEXT_CHARS = 20000
+                if results:
+                    texts = []
+                    for r in results[:MAX_CONTEXT_RECORDS]:
+                        t = r.get("text") if isinstance(r, dict) else None
+                        if t:
+                            texts.append(t)
+                    context = "\n\n".join(texts)
+                    if len(context) > MAX_CONTEXT_CHARS:
+                        context = context[:MAX_CONTEXT_CHARS] + "\n\n..."
+                else:
+                    context = "No context was found in the database."
+                
+                # Hardcoded list of all available datasets for Crohn's Disease
+                dataset_names = [
+                    'EW Hospitalizations',
+                    'EW ANS Hospitalizations',
+                    'EW Outpatients',
+                    'EW Out Specialty',
+                    'EW Outpatients Drug Distribution'
+                ]
+                
+                datasets_text = "\n".join([f"- **{ds}**" for ds in dataset_names])
+                
+                # Build system prompt with base prompt, date context, and formatted sections
+                base_prompt = get_base_system_prompt()
+                system_prompt = f"""{base_prompt}
 
 CURRENT DATE CONTEXT:
 - Current date: {current_date.strftime('%Y-%m-%d')}
@@ -622,67 +644,67 @@ Context from RAG:
 {context}
 """
 
-            messages = [
-                build_system_message(system_prompt),
-                build_user_message(query)
-            ]
+                messages = [
+                    build_system_message(system_prompt),
+                    build_user_message(query)
+                ]
 
-            msg = cl.Message(content="")
-            await msg.send()
+                msg = cl.Message(content="")
+                await msg.send()
 
-            # Define user_prompt for the Claude streaming call (was previously undefined)
-            user_prompt = f"""
-            You are a helpful assistant.
-            User query: {query}
+                # Define user_prompt for the Claude streaming call (was previously undefined)
+                user_prompt = f"""
+                You are a helpful assistant.
+                User query: {query}
 
-            Context:
-            {context}
-            """
+                Context:
+                {context}
+                """
 
-            stream = await openai_service.stream_chat_completion(
-                messages=messages,
-                model="gpt-4o",
-                temperature=0.2,
-            )
-            
-            async for part in stream:
-                    if part.choices and part.choices[0].delta:
-                        delta = part.choices[0].delta.content
-                        if delta:
-                            await msg.stream_token(delta)
+                stream = await openai_service.stream_chat_completion(
+                    messages=messages,
+                    model="gpt-4o",
+                    temperature=0.2,
+                )
+                
+                async for part in stream:
+                        if part.choices and part.choices[0].delta:
+                            delta = part.choices[0].delta.content
+                            if delta:
+                                await msg.stream_token(delta)
 
-            # ---- Final update ----
-            await msg.update()
-            await loading_msg.remove()
-            return
+                # ---- Final update ----
+                await msg.update()
+                await loading_msg.remove()
+                return
 
-            # with claude_client.messages.stream(
-            #     max_tokens=2000,
-            #     temperature=0.2,
-            #     messages=[{"role": "user", "content": user_prompt}],
-            #     model="claude-sonnet-4-5",
-            # ) as stream:
+                # with claude_client.messages.stream(
+                #     max_tokens=2000,
+                #     temperature=0.2,
+                #     messages=[{"role": "user", "content": user_prompt}],
+                #     model="claude-sonnet-4-5",
+                # ) as stream:
 
-            #     for text in stream.text_stream:
-            #         if text:
-            #             await msg.stream_token(text)
+                #     for text in stream.text_stream:
+                #         if text:
+                #             await msg.stream_token(text)
 
-            # await msg.update()
-            # await loading_msg.remove()
-            # return
+                # await msg.update()
+                # await loading_msg.remove()
+                # return
 
-        elif query_type == "semantic_records":
-            print("🧠 Step 2: Executing semantic RECORD search...")
-            loading_msg.content = "🔍 Searching similar procedures in the database..."
-            await loading_msg.update()
+            elif query_type == "semantic_records":
+                print("🧠 Step 2: Executing semantic RECORD search...")
+                loading_msg.content = "🔍 Searching similar procedures in the database..."
+                await loading_msg.update()
 
-            # Ensure available_tables exist
-            from supabase_handler.table_discovery import discover_tables_for_disease
-            if not available_tables:
-                available_tables = discover_tables_for_disease(disease_name)
+                # Ensure available_tables exist
+                from supabase_handler.table_discovery import discover_tables_for_disease
+                if not available_tables:
+                    available_tables = discover_tables_for_disease(disease_name)
 
-            # Run semantic search to retrieve records (not just text)
-            results = await execute_semantic_search(
+                # Run semantic search to retrieve records (not just text)
+                results = await execute_semantic_search(
                 query,
                 top_k=1000,
                 return_text=False,
