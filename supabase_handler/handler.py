@@ -211,7 +211,7 @@ async def handle_supabase_query(
 
             results = await execute_semantic_search(
                 query, 
-                top_k=2500,
+                top_k=1000,
                 return_text=True,
                 text_column="text_representation",
                 selected_tables=selected_tables,
