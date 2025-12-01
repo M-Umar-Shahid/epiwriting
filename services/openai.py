@@ -88,10 +88,10 @@ class OpenAIService:
                     content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
                 else:
                     content_preview = content
-                print(f"\n[{i}] Role: {role.upper()}")
-                print(f"Content:\n{content_preview}")
-                print("-"*80)
-            print("="*80 + "\n")
+            #     print(f"\n[{i}] Role: {role.upper()}")
+            #     print(f"Content:\n{content_preview}")
+            #     print("-"*80)
+            # print("="*80 + "\n")
             
             response = await self.client.chat.completions.create(
                 model="gpt-4o-mini",
@@ -422,10 +422,10 @@ Return the chart configuration now."""
                 content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
             else:
                 content_preview = content
-            print(f"\n[{i}] Role: {role.upper()}")
-            print(f"Content:\n{content_preview}")
-            print("-"*80)
-        print("="*80 + "\n")
+        #     print(f"\n[{i}] Role: {role.upper()}")
+        #     print(f"Content:\n{content_preview}")
+        #     print("-"*80)
+        # print("="*80 + "\n")
         
         # Base parameters
         create_params = {
