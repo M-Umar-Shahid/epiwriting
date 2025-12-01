@@ -395,8 +395,11 @@ Examples (assuming current year is {current_year}):
                     query_params["filters"].append(f"state = '{state_value}'")
             
             if filters.get("region"):
-                query = query.eq("region", filters["region"])
-                query_params["filters"].append(f"region = '{filters['region']}'")
+                # Normalize region to lowercase before applying
+                region_value = ensure_lowercase(filters["region"])
+                if region_value:
+                    query = query.eq("region", region_value)
+                    query_params["filters"].append(f"region = '{region_value}'")
             
             if filters.get("year"):
                 year_filter = filters["year"]
@@ -412,8 +415,11 @@ Examples (assuming current year is {current_year}):
                     query_params["filters"].append(f"year = {year_filter}")
             
             if filters.get("month"):
-                query = query.eq("month", filters["month"])
-                query_params["filters"].append(f"month = '{filters['month']}'")
+                # Normalize month to lowercase before applying
+                month_value = ensure_lowercase(filters["month"])
+                if month_value:
+                    query = query.eq("month", month_value)
+                    query_params["filters"].append(f"month = '{month_value}'")
             
             # Check if aggregations are needed
             aggregations = filters.get("aggregations", {})
@@ -488,7 +494,10 @@ Examples (assuming current year is {current_year}):
                             batch_query = batch_query.eq("state", state_value)
                     
                     if filters.get("region"):
-                        batch_query = batch_query.eq("region", filters["region"])
+                        # Normalize region to lowercase before applying
+                        region_value = ensure_lowercase(filters["region"])
+                        if region_value:
+                            batch_query = batch_query.eq("region", region_value)
                     
                     if filters.get("year"):
                         year_filter = filters["year"]
@@ -501,7 +510,10 @@ Examples (assuming current year is {current_year}):
                             batch_query = batch_query.eq("year", year_filter)
                     
                     if filters.get("month"):
-                        batch_query = batch_query.eq("month", filters["month"])
+                        # Normalize month to lowercase before applying
+                        month_value = ensure_lowercase(filters["month"])
+                        if month_value:
+                            batch_query = batch_query.eq("month", month_value)
                     
                     # Calculate how many records we can still fetch in this batch
                     remaining_slots = MAX_RECORDS - len(results)
