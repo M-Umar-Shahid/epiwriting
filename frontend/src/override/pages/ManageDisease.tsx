@@ -1,20 +1,25 @@
 import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { IDisease } from "@/override/types/disease";
+import { IAdminDisease } from "@/override/types/disease";
 import api from "@/override/api/apiClient";
-import { ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
+import { ADMIN_DISEASE_BY_ID_ENDPOINT, ADMIN_DISEASES_ENDPOINT } from "@/override/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Loader2, ArrowLeft } from "lucide-react";
+import { toast } from "@/override/components/ui/toaster";
+import { useAuth } from "@chainlit/react-client";
 
 export default function DiseasesList() {
-  const [diseases, setDiseases] = useState<IDisease[]>([]);
+  const [diseases, setDiseases] = useState<IAdminDisease[]>([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const ADMIN_EMAIL = "admin@test.com"; 
 
   useEffect(() => {
     const fetchDiseases = async () => {
       try {
-        const data = await api.get(ADMIN_DISEASES_ENDPOINT);
+        const data = await api.get<IAdminDisease[]>(ADMIN_DISEASES_ENDPOINT);
         setDiseases(data);
       } catch (err) {
         console.error("Failed to fetch diseases:", err);
@@ -25,20 +30,41 @@ export default function DiseasesList() {
     fetchDiseases();
   }, []);
 
-  return (
-    <div className="p-6 min-h-screen bg-background text-foreground transition-colors duration-300">
-      <div className="max-w-4xl mx-auto">
-        {/* Back Button */}
-        <button
-          onClick={() => navigate("/dashboard")}
-          className="flex items-center text-sm text-muted-foreground hover:text-primary transition-colors mb-6"
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Dashboard
-        </button>
+  const handleToggleVisibility = async (id: string, current: boolean) => {
+  try {
+    await api.patch(ADMIN_DISEASE_BY_ID_ENDPOINT.replace(':id', id!), {
+      isVisible: !current,
+    });
 
-        {/* Header */}
-        <div className="flex items-center justify-center mb-6">
+    toast.success(`Visibility updated to ${!current ? "Visible" : "Hidden"}`);
+
+    setDiseases((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, isVisible: !current } : d))
+    );
+  } catch (err) {
+    toast.error("Failed to update visibility");
+    console.error(err);
+  }
+};
+
+  return (
+    <div className="min-h-screen bg-background text-foreground transition-colors duration-300 mx-auto px-4 py-4">
+      <div className="mx-auto max-w-5xl">
+        <header className="border-b bg-card/50 backdrop-blur-sm">
+          <div className="container py-2">
+            <Button
+              variant="ghost"
+              onClick={() => navigate("/dashboard")}
+              size="sm"
+              className="hover:bg-primary hover:text-primary-foreground"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+          </div>
+        </header>
+
+        <div className="flex items-center justify-center mb-6 space-y-2">
           <h1 className="text-2xl font-semibold tracking-tight">All Diseases</h1>
         </div>
 
@@ -101,6 +127,19 @@ export default function DiseasesList() {
                       >
                         Edit Prompt
                       </Button>
+
+                      {user?.identifier === ADMIN_EMAIL && (
+                        <Button
+                          variant="outline"
+                          className="rounded-lg ml-3 hover:bg-red-400"
+                          onClick={() =>
+                            handleToggleVisibility(disease.id, disease.isVisible)
+                          }
+                        >
+                          {disease.isVisible ? "Hide" : "Show"}
+                        </Button>
+                      )}
+
                     </td>
                   </tr>
                 ))}

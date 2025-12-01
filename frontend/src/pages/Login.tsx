@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { LoginForm } from '@/components/LoginForm';
@@ -22,6 +22,7 @@ export default function Login() {
   const navigate = useNavigate();
   const { variant } = useTheme();
   const isDarkMode = variant === 'dark';
+  const headerAuthCalledRef = useRef(false);
 
   const handleCookieAuth = (json: any): void => {
     if (json?.success != true) throw LoginError;
@@ -49,9 +50,8 @@ export default function Login() {
 
   const handleHeaderAuth = async () => {
     const jsonPromise = apiClient.headerAuth();
-
-    // Why does apiClient redirect to '/' but handlePasswordLogin to callbackUrl?
-    await handleAuth(jsonPromise, '/');
+    // Do not navigate here; let auth state settle and redirect once authenticated
+    await handleAuth(jsonPromise);
   };
 
   const handlePasswordLogin = async (email: string, password: string) => {
@@ -68,17 +68,18 @@ export default function Login() {
   }, [query]);
 
   useEffect(() => {
-    if (!authConfig) {
-      return;
-    }
-    if (!authConfig.requireLogin) {
-      navigate('/');
-    }
-    if (authConfig.headerAuth) {
+    if (!authConfig) return;
+    if (!authConfig.requireLogin) navigate('/');
+
+    // Trigger header auth only once when enabled
+    if (authConfig.headerAuth && !headerAuthCalledRef.current) {
+      headerAuthCalledRef.current = true;
       handleHeaderAuth();
     }
-    if (user) {
-      navigate('/');
+
+    // When authenticated, go to dashboard
+    if (user && window.location.pathname !== '/dashboard') {
+      navigate('/dashboard');
     }
   }, [authConfig, user]);
 

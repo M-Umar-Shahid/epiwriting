@@ -37,17 +37,33 @@ export default function ChatProfiles({ navigate }: Props) {
   const [newChatProfile, setNewChatProfile] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState(false);
 
-  // Early return check to prevent unnecessary renders and resource waste
-  if (!config?.chatProfiles?.length || config.chatProfiles.length <= 1) {
+  // Early return check: only hide if there are no profiles
+  if (!config?.chatProfiles?.length) {
     return null;
   }
 
-  // Handle case when no profile is selected
+  // Handle case when no profile is selected or when selected profile doesn't match sessionStorage
   useEffect(() => {
-    if (!chatProfile) {
+    if (!config?.chatProfiles?.length) return;
+
+    // Check sessionStorage for selected disease name
+    const selectedDiseaseName = sessionStorage.getItem('selectedDiseaseName');
+
+    if (selectedDiseaseName) {
+      const profileToSelect = config.chatProfiles.find(
+        (profile) => profile.name === selectedDiseaseName
+      );
+
+      // If we found the profile and it's not currently selected, select it
+      if (profileToSelect && chatProfile !== profileToSelect.name) {
+        setChatProfile(profileToSelect.name);
+      }
+      // If profile not found, sessionStorage will be cleared by App.tsx
+    } else if (!chatProfile) {
+      // No selected disease in sessionStorage and no profile selected
       setChatProfile(config.chatProfiles[0].name);
     }
-  }, [chatProfile, config.chatProfiles, setChatProfile]);
+  }, [chatProfile, config?.chatProfiles, setChatProfile]);
 
   // Handle case when selected profile becomes invalid
   useEffect(() => {
@@ -77,6 +93,23 @@ export default function ChatProfiles({ navigate }: Props) {
   const allowHtml = config?.features?.unsafe_allow_html;
   const latex = config?.features?.latex;
 
+  // Sort profiles so the selected one appears first
+  // Check both chatProfile and sessionStorage for the selected disease
+  const selectedDiseaseName =
+    sessionStorage.getItem('selectedDiseaseName') || chatProfile;
+  const sortedProfiles = config?.chatProfiles
+    ? [...config.chatProfiles].sort((a, b) => {
+        if (selectedDiseaseName) {
+          if (a.name === selectedDiseaseName) return -1;
+          if (b.name === selectedDiseaseName) return 1;
+        } else if (chatProfile) {
+          if (a.name === chatProfile) return -1;
+          if (b.name === chatProfile) return 1;
+        }
+        return 0;
+      })
+    : [];
+
   return (
     <div className="relative">
       <Select
@@ -97,7 +130,7 @@ export default function ChatProfiles({ navigate }: Props) {
           <SelectValue placeholder="Select profile" />
         </SelectTrigger>
         <SelectContent>
-          {config.chatProfiles.map((profile) => {
+          {sortedProfiles.map((profile) => {
             const icon = profile.icon?.includes('/public')
               ? apiClient.buildEndpoint(profile.icon)
               : profile.icon;

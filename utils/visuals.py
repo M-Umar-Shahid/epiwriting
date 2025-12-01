@@ -24,9 +24,9 @@ def csv_to_cl_dataframe(csv_text: str, max_rows: int = 100) -> Optional[cl.Dataf
         df = pd.read_csv(StringIO(csv_text))
         df = df.head(max_rows)
         return cl.Dataframe(
-            name="data_table",
-            value=df,
-            display="inline"
+            data=df,
+            display="inline",
+            name="data_table"
         )
     except Exception as e:
         print(f"CSV dataframe conversion error: {e}")
@@ -48,9 +48,9 @@ def dict_to_cl_dataframe(data: List[Dict[str, Any]], max_rows: int = 100) -> Opt
         df = pd.DataFrame(data)
         df = df.head(max_rows)
         return cl.Dataframe(
-            name="data_table",
-            value=df,
-            display="inline"
+            data=df,
+            display="inline",
+            name="data_table"
         )
     except Exception as e:
         print(f"Dictionary to dataframe conversion error: {e}")
@@ -99,9 +99,9 @@ def format_dataframe_for_display(df: pd.DataFrame, title: str = "Data Table") ->
         df = df.sort_values(by=df.columns[0])
     
     return cl.Dataframe(
-        name=title.lower().replace(' ', '_'),
-        value=df,
-        display="inline"
+        data=df,
+        display="inline",
+        name=title.lower().replace(' ', '_')
     )
 
 

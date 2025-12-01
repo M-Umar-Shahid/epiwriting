@@ -3,6 +3,9 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { CheckCircle, ArrowRight } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import api from '@/override/api/apiClient';
+import { IDisease } from '@/override/types/disease';
+import { PLANS_ENDPOINT } from '@/override/lib/constants';
 
 const Success = () => {
   const [searchParams] = useSearchParams();
@@ -10,9 +13,32 @@ const Success = () => {
   const diseaseId = searchParams.get('disease_id');
   const navigate = useNavigate();
   const [countdown, setCountdown] = useState(5);
+  const [diseaseName, setDiseaseName] = useState<string | null>(null);
+
+  // Fetch disease name if diseaseId is present
+  useEffect(() => {
+    const fetchDiseaseName = async () => {
+      if (diseaseId) {
+        try {
+          const disease: IDisease = await api.get<IDisease>(
+            PLANS_ENDPOINT.replace(':diseaseId', diseaseId)
+          );
+
+          setDiseaseName(disease.name);
+        } catch (error) {
+          console.error('Failed to fetch disease name:', error);
+        }
+      }
+    };
+    fetchDiseaseName();
+  }, [diseaseId]);
 
   useEffect(() => {
     if (countdown === 0) {
+      // Store disease name in sessionStorage before navigating
+      if (diseaseName) {
+        sessionStorage.setItem('selectedDiseaseName', diseaseName);
+      }
       navigate('/');
       return;
     }
@@ -22,7 +48,7 @@ const Success = () => {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [countdown, navigate]);
+  }, [countdown, navigate, diseaseName]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-primary/5 to-accent/5">
@@ -42,7 +68,7 @@ const Success = () => {
 
         <div className="mb-8 text-foreground">
           <p className="text-sm opacity-75">
-            Redirecting to dashboard in{' '}
+            Redirecting to Chat Screen in{' '}
             <span className="font-bold text-lg text-primary">{countdown}</span>{' '}
             seconds...
           </p>
@@ -58,11 +84,20 @@ const Success = () => {
           <Button
             onClick={() => navigate('/dashboard')}
             variant="outline"
-            className="flex-1"
+            className="flex-1 hover:bg-primary hover:text-primary-foreground"
           >
             Back to Dashboard
           </Button>
-          <Button onClick={() => navigate('/')} className="flex-1">
+          <Button
+            onClick={() => {
+              // Store disease name in sessionStorage before navigating
+              if (diseaseName) {
+                sessionStorage.setItem('selectedDiseaseName', diseaseName);
+              }
+              navigate('/');
+            }}
+            className="flex-1"
+          >
             Start Chatting
             <ArrowRight className="ml-2 w-4 h-4" />
           </Button>

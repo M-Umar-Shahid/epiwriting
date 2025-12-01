@@ -192,30 +192,49 @@ class PineconeService:
         include_metadata: bool = True
     ) -> List[Dict[str, Any]]:
         """
-        Query vectors across multiple namespaces
+        Query vectors across multiple namespaces in parallel for faster performance
         
         Args:
             query_embedding: Query vector
             namespaces: List of namespaces to search
-            top_k: Number of results to return per namespace
+            top_k: Total number of results to return (queries top_k from each namespace, then returns top_k best overall)
             filter_dict: Metadata filters
             include_metadata: Whether to include metadata in results
             
         Returns:
-            Combined and sorted results from all namespaces
+            Combined and sorted results from all namespaces (limited to top_k total)
         """
-        all_results = []
-        for ns in namespaces:
-            results = self.query(
+        import concurrent.futures
+        
+        def query_single_namespace(ns: str) -> List[Dict[str, Any]]:
+            """Query a single namespace"""
+            return self.query(
                 query_embedding=query_embedding,
                 namespace=ns,
                 top_k=top_k,
                 filter_dict=filter_dict,
                 include_metadata=include_metadata
             )
-            all_results.extend(results)
         
-        # Sort by score (highest first) and return top_k
+        # Query all namespaces in parallel using ThreadPoolExecutor
+        all_results = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(namespaces)) as executor:
+            # Submit all namespace queries in parallel
+            future_to_namespace = {
+                executor.submit(query_single_namespace, ns): ns 
+                for ns in namespaces
+            }
+            
+            # Collect results as they complete
+            for future in concurrent.futures.as_completed(future_to_namespace):
+                ns = future_to_namespace[future]
+                try:
+                    results = future.result()
+                    all_results.extend(results)
+                except Exception as e:
+                    print(f"Error querying namespace {ns}: {e}")
+        
+        # Sort by score (highest first) and return top_k total
         all_results.sort(key=lambda x: x["score"], reverse=True)
         return all_results[:top_k]
     

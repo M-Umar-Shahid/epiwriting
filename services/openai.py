@@ -5,8 +5,8 @@ Handles all OpenAI API interactions
 
 from openai import AsyncOpenAI, OpenAI
 from core.config import settings
-from utils.prompts import get_query_analysis_prompt
-from typing import Dict, Any, Optional, Tuple
+from utils.prompts import get_query_analysis_prompt, get_chart_generation_system_prompt
+from typing import Dict, Any, Optional, Tuple, List
 import json
 import base64
 
@@ -29,22 +29,25 @@ class OpenAIService:
         """Check if OpenAI client is available"""
         return self.client is not None
     
-    async def analyze_query(self, query_text: str, chat_history: Optional[list] = None) -> Tuple[bool, Optional[Dict[str, Any]], bool]:
+    async def analyze_query(self, query_text: str, chat_history: Optional[list] = None, available_namespaces: Optional[List[str]] = None, disease_name: str = "") -> Tuple[bool, Optional[Dict[str, Any]], bool, Optional[List[str]]]:
         """
-        Analyze user query to make three decisions:
+        Analyze user query to make four decisions:
         1. Whether RAG is needed
         2. What filters to apply (if any)
         3. Whether visualization is needed
+        4. Which namespaces to target (for faster queries)
         
         Args:
             query_text: User's query text
             chat_history: Previous conversation history for context (optional)
+            available_namespaces: List of available namespace strings for the current disease (optional)
+            disease_name: Name of the current disease profile (optional)
             
         Returns:
-            Tuple of (needs_rag, filters, needs_visualization)
+            Tuple of (needs_rag, filters, needs_visualization, response_type, target_namespaces)
         """
         if not self.client:
-            return (True, None, False)  # Default to RAG without filters
+            return (True, None, False, "text_only", None)  # Default to RAG without filters, text only, all namespaces
         
         try:
             # Format chat history for the prompt
@@ -60,14 +63,35 @@ class OpenAIService:
                 if history_messages:
                     history_text = "\n".join(history_messages)
             
-            # Get the query analysis prompt with full history context
-            analysis_prompt = get_query_analysis_prompt(query_text, history_text)
+            # Get the query analysis prompt with full history context and namespace info
+            analysis_prompt = get_query_analysis_prompt(query_text, history_text, available_namespaces, disease_name)
             
             # Simple message structure for analysis
             messages = [
                 {"role": "system", "content": "You are a helpful assistant that analyzes user queries and makes structured decisions based on the conversation context. Return only valid JSON."},
                 {"role": "user", "content": analysis_prompt}
             ]
+            
+            # Log the prompt being sent for query analysis
+            print("\n" + "="*80)
+            print("📤 PROMPT SENT TO OPENAI (analyze_query)")
+            print("="*80)
+            print(f"Model: gpt-4o-mini")
+            print(f"Temperature: 0.1")
+            print(f"Response Format: json_object")
+            print("-"*80)
+            for i, msg in enumerate(messages):
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                # Truncate very long content for readability
+                if isinstance(content, str) and len(content) > 2000:
+                    content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
+                else:
+                    content_preview = content
+                print(f"\n[{i}] Role: {role.upper()}")
+                print(f"Content:\n{content_preview}")
+                print("-"*80)
+            print("="*80 + "\n")
             
             response = await self.client.chat.completions.create(
                 model="gpt-4o-mini",
@@ -78,24 +102,70 @@ class OpenAIService:
             
             # Parse the response
             raw_response = response.choices[0].message.content
+            
+            # Log raw response for debugging
+            print("\n" + "-"*80)
+            print("📋 RAW QUERY ANALYSIS RESPONSE")
+            print("-"*80)
+            print(f"  Raw JSON Response: {raw_response}")
+            print("-"*80 + "\n")
+            
             result = json.loads(raw_response)
             
-            # Extract the three decisions
+            # Extract the five decisions
             needs_rag = result.get("needs_rag", True)
             filters = result.get("filters", None)
             needs_visualization = result.get("needs_visualization", False)
+            response_type = result.get("response_type", "text_only")
+            target_namespaces = result.get("target_namespaces", None)
+            
+            # Validate response_type
+            valid_response_types = ["text_only", "visualization_only", "text_and_visualization", "multiple_visualizations", "visualization_with_text"]
+            if response_type not in valid_response_types:
+                print(f"  ⚠️  Invalid response_type '{response_type}', defaulting to 'text_only'")
+                # Auto-detect based on needs_visualization
+                if needs_visualization:
+                    response_type = "visualization_with_text"  # Default for visualization requests
+                else:
+                    response_type = "text_only"
+            
+            # Log parsed results before cleaning
+            print("\n" + "-"*80)
+            print("🔧 PARSED QUERY ANALYSIS")
+            print("-"*80)
+            print(f"  Needs RAG (raw): {needs_rag}")
+            print(f"  Filters (raw): {filters}")
+            print(f"  Needs Visualization (raw): {needs_visualization}")
+            print(f"  Response Type (raw): {response_type}")
+            print(f"  Target Namespaces (raw): {target_namespaces}")
+            print("-"*80 + "\n")
             
             # Clean filters (remove None values)
             if filters and isinstance(filters, dict):
                 filters = {k: v for k, v in filters.items() if v is not None}
                 if not filters:
                     filters = None
+                else:
+                    print(f"  ✅ Filters after cleaning: {filters}")
+            else:
+                print(f"  ⚠️  No filters extracted or filters is not a dict")
             
-            return (needs_rag, filters, needs_visualization)
+            # Validate target_namespaces
+            if target_namespaces is not None:
+                if not isinstance(target_namespaces, list):
+                    print(f"  ⚠️  target_namespaces is not a list, setting to None")
+                    target_namespaces = None
+                elif len(target_namespaces) == 0:
+                    print(f"  ⚠️  target_namespaces is empty list, setting to None (will query all)")
+                    target_namespaces = None
+                else:
+                    print(f"  ✅ Target namespaces: {target_namespaces}")
+            
+            return (needs_rag, filters, needs_visualization, response_type, target_namespaces)
                 
         except Exception as e:
             print(f"Error in analyze_query: {e}")
-            return (True, None, False)  # Default to RAG without filters
+            return (True, None, False, "text_only", None)  # Default to RAG without filters, text only, all namespaces
     
     async def generate_chart_config(
         self,
@@ -104,75 +174,157 @@ class OpenAIService:
         chat_history: Optional[str] = None
     ) -> Optional[Dict]:
         """
-        Ask GPT to turn raw RAG data + query into a Plotly JSON spec.
-        Uses gpt-4o-mini for fast, cheap chart configuration.
+        Generate a beautiful, professional Plotly chart configuration using GPT-4o.
+        Returns full Plotly JSON with data, layout, and config for interactive charts.
+        
+        This function uses a professional system prompt to create publication-ready charts
+        that match ChatGPT Custom GPT quality with proper styling, colors, and interactivity.
         
         Args:
-            data_context: Raw data from knowledge base
+            data_context: Raw data from knowledge base (formatted context)
             user_query: User's visualization request
             chat_history: Previous conversation history (optional)
             
         Returns:
-            Dictionary with chart configuration or None on error
+            Dictionary with full Plotly configuration:
+            {
+                "data": [...],      # Plotly trace objects
+                "layout": {...},    # Plotly layout object
+                "config": {...}     # Optional: Plotly config for toolbar
+            }
+            Returns None on error
         """
         if not self.client:
             return None
         
-        prompt = f"""You are a data-visualisation expert.  
-Given the user query and the raw data below, output **only** a valid JSON object that
-describes ONE Plotly chart.
+        # Get the professional chart generation system prompt
+        system_prompt = get_chart_generation_system_prompt()
+        
+        # Build user prompt with data and context
+        history_section = ""
+        if chat_history:
+            history_section = f"""
+CHAT HISTORY (for context):
+{chat_history}
 
-User query: {user_query}
-Chat history (for context, ignore if empty):
-{chat_history or "None"}
+---
+"""
+        
+        # Truncate data context to avoid token limits (keep enough for good charts)
+        # For chart generation, we need more data than image generation
+        data_preview = data_context[:12000]  # Increased for better data coverage
+        
+        # If data is very long, add truncation notice
+        if len(data_context) > 12000:
+            data_preview += "\n\n[Additional data available but truncated for context length]"
+        
+        user_prompt = f"""{history_section}USER QUERY: {user_query}
 
-Raw data (CSV-like or JSON-like, you must extract numbers):
-{data_context[:8000]}
+RAW DATA FROM KNOWLEDGE BASE (extract EXACT numbers from this data):
+{data_preview}
 
---- INSTRUCTIONS ---
-* Choose the **best** chart type: "bar", "pie", "line", "scatter", "area", "heatmap", "choropleth"
-* Provide **exact** numbers – never hallucinate.
-* Return ONLY JSON, no markdown, no explanation.
+---
+Based on the user query and the raw data above, generate a beautiful, professional interactive Plotly chart.
 
-For bar, line, scatter, area, and PIE charts (ALWAYS use x_data and y_data):
-{{
-  "chart_type": "bar|pie|line|scatter|area",
-  "title": "Short descriptive title",
-  "x_data": ["label1", "label2", ...],          # strings (for PIE: slice names)
-  "y_data": [12, 34, ...],                     # numbers (for PIE: slice values)
-  "labels": {{"x": "X-axis label", "y": "Y-axis label"}}   # optional
-}}
+CRITICAL REQUIREMENTS:
+1. **CHART TYPE**: If the user explicitly mentions a chart type (e.g., "pie chart", "bar chart", "line chart"), you MUST use that exact chart type. Otherwise, default to LINE CHART for trends over time.
+2. **PIE CHARTS**: If creating a pie chart, use "labels" and "values" fields (NOT "x" and "y"). Format: {{"type": "pie", "labels": [...], "values": [...]}}
+3. Extract EXACT numbers from the data - never invent or estimate values
+4. Use the professional styling rules from the system prompt
+5. Return ONLY valid JSON with "data" and "layout" keys
+6. No markdown, no code blocks, no explanations - just pure JSON
 
-For heatmaps (when comparing two dimensions):
-{{
-  "chart_type": "heatmap",
-  "title": "Short descriptive title",
-  "x_data": ["col1", "col2", ...],             # column labels
-  "y_data": ["row1", "row2", ...],             # row labels  
-  "z_data": [[v11, v12, ...], [v21, v22, ...]], # 2D array of values
-  "labels": {{"x": "X-axis label", "y": "Y-axis label"}}
-}}
-
-For choropleth maps (geographic data by state/country):
-{{
-  "chart_type": "choropleth",
-  "title": "Short descriptive title",
-  "locations": ["SP", "RJ", "MG", ...],        # state/country codes
-  "values": [100, 200, 150, ...],              # values for each location
-  "locationmode": "Brazil"                     # "Brazil" or "USA-states"
-}}"""
+Return the chart configuration now."""
 
         try:
+            # Log the prompt being sent for chart generation
+            chart_messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]
+            
+            print("\n" + "="*80)
+            print("📤 PROMPT SENT TO OPENAI (generate_chart_config)")
+            print("="*80)
+            print(f"Model: gpt-4o")
+            print(f"Temperature: 0.3")
+            print(f"Max Tokens: 3000")
+            print(f"Response Format: json_object")
+            print("-"*80)
+            for i, msg in enumerate(chart_messages):
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                # Truncate very long content for readability
+                if isinstance(content, str) and len(content) > 2000:
+                    content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
+                else:
+                    content_preview = content
+                print(f"\n[{i}] Role: {role.upper()}")
+                print(f"Content:\n{content_preview}")
+                print("-"*80)
+            print("="*80 + "\n")
+            
+            # Use gpt-4o for better quality (not gpt-4o-mini)
+            # Temperature 0.3 for creative design while maintaining data accuracy
             resp = await self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.0,
+                model="gpt-4o",
+                messages=chart_messages,
+                temperature=0.3,
+                max_tokens=3000,  # Increased for full chart configs
                 response_format={"type": "json_object"},
             )
+            
             raw = resp.choices[0].message.content.strip()
-            return json.loads(raw)
+            
+            # Clean up JSON if wrapped in markdown code blocks
+            if raw.startswith("```json"):
+                raw = raw[7:]
+            elif raw.startswith("```"):
+                raw = raw[3:]
+            if raw.endswith("```"):
+                raw = raw[:-3]
+            
+            raw = raw.strip()
+            
+            # Parse JSON
+            chart_config = json.loads(raw)
+            
+            # Ensure we have the required structure
+            if "data" not in chart_config:
+                print(f"Warning: Chart config missing 'data' key. Got keys: {chart_config.keys()}")
+                return None
+            
+            if "layout" not in chart_config:
+                print(f"Warning: Chart config missing 'layout' key. Adding default layout.")
+                chart_config["layout"] = {}
+            
+            # Add professional config for interactive toolbar if not present
+            if "config" not in chart_config:
+                chart_config["config"] = {
+                    "responsive": True,
+                    "displayModeBar": True,
+                    "displaylogo": False,
+                    "modeBarButtonsToRemove": ["sendDataToCloud", "lasso2d", "select2d"],
+                    "toImageButtonOptions": {
+                        "format": "png",
+                        "filename": "chart",
+                        "height": 600,
+                        "width": 1000,
+                        "scale": 2
+                    }
+                }
+            
+            print(f"✅ Generated chart config with {len(chart_config.get('data', []))} trace(s)")
+            return chart_config
+            
+        except json.JSONDecodeError as e:
+            print(f"Error parsing chart config JSON: {e}")
+            print(f"Raw response: {raw[:500]}...")
+            return None
         except Exception as e:
             print(f"Error generating chart config: {e}")
+            import traceback
+            print(traceback.format_exc())
             return None
     
     def generate_image(self, prompt: str, size: str = "1792x1024") -> Optional[Dict[str, Any]]:
@@ -243,6 +395,37 @@ For choropleth maps (geographic data by state/country):
         """
         if not self.client:
             raise ValueError("OpenAI client is not available. Please check your API key configuration.")
+        
+        # Log the full prompt being sent to OpenAI
+        print("\n" + "="*80)
+        print("📤 PROMPT SENT TO OPENAI (stream_chat_completion)")
+        print("="*80)
+        print(f"Model: {model}")
+        print(f"Temperature: {temperature}")
+        print(f"Max Completion Tokens: {max_completion_tokens}")
+        print(f"Total Messages: {len(messages)}")
+        print("-"*80)
+        for i, msg in enumerate(messages):
+            # Handle both dict and string message formats
+            if isinstance(msg, dict):
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+            elif isinstance(msg, str):
+                role = "raw_string"
+                content = msg
+            else:
+                role = "unknown"
+                content = str(msg)
+            
+            # Truncate very long content for readability
+            if isinstance(content, str) and len(content) > 2000:
+                content_preview = content[:2000] + f"\n... [TRUNCATED - {len(content)} total chars]"
+            else:
+                content_preview = content
+            print(f"\n[{i}] Role: {role.upper()}")
+            print(f"Content:\n{content_preview}")
+            print("-"*80)
+        print("="*80 + "\n")
         
         # Base parameters
         create_params = {

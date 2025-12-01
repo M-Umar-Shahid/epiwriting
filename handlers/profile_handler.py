@@ -19,6 +19,7 @@ async def chat_profile(current_user: cl.User):
         JOIN "Disease" d ON d.id = s."diseaseId"
         WHERE u.identifier = $1
           AND (s.status IS NULL OR s.status NOT IN ('canceled', 'inactive'))
+        ORDER BY s."createdAt" DESC NULLS LAST, d.name ASC
     """
 
     profiles = []

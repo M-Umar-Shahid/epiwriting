@@ -48,20 +48,29 @@ export function ThemeProvider({
 
     root.classList.remove('light', 'dark');
 
-    if (theme === 'system') {
-      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
-        .matches
-        ? 'dark'
-        : 'light';
+    // TEMPORARILY DISABLED: Force light theme only
+    // Theme toggle button is hidden in header, but theme logic is preserved
+    // TODO: Re-enable dark theme support when needed by uncommenting below and showing ThemeToggle
 
-      root.classList.add(systemTheme);
-      applyThemeVariables(systemTheme);
-      return;
-    } else {
-      applyThemeVariables(theme);
-    }
+    // Force light theme (always use light mode regardless of user selection)
+    root.classList.add('light');
+    applyThemeVariables('light');
 
-    root.classList.add(theme);
+    // Original theme code (preserved for future use):
+    // if (theme === 'system') {
+    //   const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+    //     .matches
+    //     ? 'dark'
+    //     : 'light';
+    //
+    //   root.classList.add(systemTheme);
+    //   applyThemeVariables(systemTheme);
+    //   return;
+    // } else {
+    //   applyThemeVariables(theme);
+    // }
+    //
+    // root.classList.add(theme);
   }, [theme]);
 
   const value = {

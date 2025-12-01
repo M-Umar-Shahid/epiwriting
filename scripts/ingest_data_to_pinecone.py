@@ -1,12 +1,13 @@
 """
 Data Ingestion Script for Pinecone with Parallel Processing
-Processes JSON/Excel files and creates embeddings for disease data
+Processes JSON/CSV/Excel files and creates embeddings for disease data
 
 Usage:
-    python scripts/ingest_data.py --file data/epilepsy.json
-    python scripts/ingest_data.py --file data/epilepsy.xlsx --disease Epilepsia
-    python scripts/ingest_data.py --file data/epilepsy.json --limit 900
-    python scripts/ingest_data.py --file data/epilepsy.json --max-workers 30
+    python scripts/ingest_data_to_pinecone.py --file data/epilepsy.json
+    python scripts/ingest_data_to_pinecone.py --file data/epilepsy.xlsx --disease Epilepsia
+    python scripts/ingest_data_to_pinecone.py --file data/dengue.csv
+    python scripts/ingest_data_to_pinecone.py --file data/epilepsy.json --limit 900
+    python scripts/ingest_data_to_pinecone.py --file data/epilepsy.json --max-workers 30
     
 Performance:
     - Default: 1 row per embedding with 50 parallel workers
@@ -21,6 +22,8 @@ import json
 import argparse
 import time
 import threading
+import csv
+import re
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from tqdm import tqdm
@@ -149,9 +152,108 @@ def load_excel_data(file_path: str, disease_name: str) -> Dict[str, List[Dict[st
     return {disease_name: cleaned_rows}
 
 
+def load_csv_data(file_path: str, disease_name: str = "Dengue") -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Load data from CSV file with semicolon delimiter
+    
+    Args:
+        file_path: Path to CSV file
+        disease_name: Name of the disease (default: "Dengue")
+        
+    Returns:
+        Dictionary with disease name as key and list of rows as values
+    """
+    print(f"Reading CSV file: {file_path}")
+    
+    rows = []
+    with open(file_path, 'r', encoding='utf-8') as f:
+        # Use csv.reader with semicolon delimiter
+        reader = csv.DictReader(f, delimiter=';')
+        
+        for row in reader:
+            # Clean the row - remove None values and convert to proper types
+            cleaned_row = {}
+            for key, value in row.items():
+                # Strip whitespace from keys and values
+                clean_key = key.strip() if key else key
+                clean_value = value.strip() if value and isinstance(value, str) else value
+                
+                # Skip empty values or convert to empty string
+                if clean_value == '' or clean_value is None:
+                    cleaned_row[clean_key] = ""
+                else:
+                    # Try to convert numeric values
+                    try:
+                        # Check if it's a float (has decimal point)
+                        if '.' in str(clean_value):
+                            cleaned_row[clean_key] = float(clean_value)
+                        else:
+                            cleaned_row[clean_key] = int(clean_value)
+                    except (ValueError, TypeError):
+                        # Keep as string if conversion fails
+                        cleaned_row[clean_key] = clean_value
+            
+            rows.append(cleaned_row)
+    
+    print(f"Loaded {len(rows)} rows from CSV")
+    
+    return {disease_name: rows}
+
+
 def normalize_key(key: str) -> str:
     """Normalize column names"""
     return key.strip().lower().replace(" ", "_")
+
+
+def generate_namespace_from_filename(file_path: str, disease_name: str) -> str:
+    """
+    Generate namespace from filename pattern
+    Examples:
+        "EW ANS Hospitalizations - Dengue.csv" -> "dengue_ans_hospitalizations"
+        "EW Outpatients - Dengue.csv" -> "dengue_outpatients"
+        "EW Hospitalizations - Dengue.csv" -> "dengue_hospitalizations"
+        "EW Out Specialty - Dengue.csv" -> "dengue_out_specialty"
+    
+    Args:
+        file_path: Path to the file
+        disease_name: Name of the disease
+        
+    Returns:
+        Generated namespace string
+    """
+    # Get filename without extension
+    filename = Path(file_path).stem
+    
+    # Remove disease name from filename (case insensitive)
+    # Pattern: "EW <Type> - DiseaseName" -> extract <Type>
+    pattern = r'EW\s+(.+?)\s*-\s*' + re.escape(disease_name) + r'$'
+    match = re.search(pattern, filename, re.IGNORECASE)
+    
+    if match:
+        file_type = match.group(1).strip()
+    else:
+        # Fallback: try to extract anything before " - DiseaseName"
+        pattern = r'(.+?)\s*-\s*' + re.escape(disease_name) + r'$'
+        match = re.search(pattern, filename, re.IGNORECASE)
+        if match:
+            file_type = match.group(1).strip()
+            # Remove "EW " prefix if present
+            file_type = re.sub(r'^EW\s+', '', file_type, flags=re.IGNORECASE)
+        else:
+            # Last resort: use filename without disease name
+            file_type = filename.replace(disease_name, '').strip(' -')
+    
+    # Normalize: lowercase, replace spaces with underscores
+    file_type_normalized = file_type.lower().replace(' ', '_').replace('-', '_')
+    disease_normalized = disease_name.lower().replace(' ', '_').replace('-', '_')
+    
+    # Build namespace: disease_filetype
+    namespace = f"{disease_normalized}_{file_type_normalized}"
+    
+    # Clean up multiple underscores
+    namespace = re.sub(r'_+', '_', namespace).strip('_')
+    
+    return namespace
 
 
 def process_single_chunk(
@@ -244,7 +346,8 @@ def process_and_ingest(
     rows_per_embedding: int = 1,
     limit_rows: Optional[int] = None,
     namespace: Optional[str] = None,
-    max_workers: int = 60  # Reduced default: safer for rate limits (60 workers = ~3600 RPM)
+    max_workers: int = 60,  # Reduced default: safer for rate limits (60 workers = ~3600 RPM)
+    file_path: Optional[str] = None  # For namespace generation
 ):
     """
     Process data and ingest into Pinecone with parallel processing
@@ -278,8 +381,16 @@ def process_and_ingest(
         print(f"Total rows: {len(rows)}")
         print(f"{'='*60}\n")
         
-        # Normalize disease name for namespace
-        final_namespace = "epilepsy_outpatients_drug_distribution"
+        # Generate or use provided namespace
+        if namespace:
+            final_namespace = namespace
+        elif file_path:
+            # Generate namespace from filename
+            final_namespace = generate_namespace_from_filename(file_path, disease)
+        else:
+            # Fallback: use disease name
+            final_namespace = disease.lower().replace(' ', '_').replace('-', '_')
+        
         print(f"Final namespace: {final_namespace}")
         
         # Group rows into chunks for embedding
@@ -440,7 +551,7 @@ def main():
     parser.add_argument(
         "--file",
         required=True,
-        help="Path to data file (JSON or Excel)"
+        help="Path to data file (JSON, CSV, or Excel)"
     )
     parser.add_argument(
         "--disease",
@@ -483,6 +594,11 @@ def main():
         if file_ext == '.json':
             print(f"Loading JSON file: {args.file}")
             data = load_json_data(args.file)
+        elif file_ext == '.csv':
+            # For CSV files, use provided disease name or default to "Dengue"
+            disease_name = args.disease if args.disease else "Heart Failure"
+            print(f"Loading CSV file: {args.file}")
+            data = load_csv_data(args.file, disease_name)
         elif file_ext in ['.xlsx', '.xls']:
             if not args.disease:
                 print("Error: --disease argument is required for Excel files")
@@ -491,7 +607,7 @@ def main():
             data = load_excel_data(args.file, args.disease)
         else:
             print(f"Error: Unsupported file type: {file_ext}")
-            print("Supported types: .json, .xlsx, .xls")
+            print("Supported types: .json, .csv, .xlsx, .xls")
             sys.exit(1)
         
         # Process and ingest
@@ -501,7 +617,8 @@ def main():
             rows_per_embedding=1,  # Fixed at 1 row per embedding
             limit_rows=args.limit,
             namespace=args.namespace,
-            max_workers=args.max_workers
+            max_workers=args.max_workers,
+            file_path=args.file  # Pass file path for namespace generation
         )
         
         print("\n✓ Ingestion completed successfully!")

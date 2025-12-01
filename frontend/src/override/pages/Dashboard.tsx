@@ -75,9 +75,6 @@ const Dashboard = () => {
             user.identifier
           )}`
         );
-
-        console.log(data);
-
         setSubscriptions(data);
       } catch (err: any) {
         console.error('Failed to fetch subscriptions:', err);
@@ -141,12 +138,18 @@ const Dashboard = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => navigate('/admin/diseases')}
+                className="hover:bg-primary hover:text-primary-foreground"
               >
-                Manage Chatbots
+                Manage Diseases
               </Button>
             )}
 
-            <Button variant="ghost" onClick={handleLogout} size="sm">
+            <Button
+              variant="ghost"
+              onClick={handleLogout}
+              size="sm"
+              className="hover:bg-primary hover:text-primary-foreground"
+            >
               <LogOut className="w-4 h-4 mr-2" />
               Logout
             </Button>
@@ -234,9 +237,13 @@ const Dashboard = () => {
             const handleCardClick = () => {
               if (
                 ['active', 'cancelled_active', 'renewing_soon'].includes(status)
-              )
+              ) {
+                // Store selected disease name in sessionStorage
+                sessionStorage.setItem('selectedDiseaseName', disease.name);
                 navigate(`/`);
-              else navigate(`/plans/${disease.id}`);
+              } else {
+                navigate(`/plans/${disease.id}`);
+              }
             };
 
             return (
@@ -281,7 +288,7 @@ const Dashboard = () => {
                 </div>
 
                 {/* Description */}
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground truncate">
                   {disease.description}
                 </p>
 
@@ -304,9 +311,26 @@ const Dashboard = () => {
                     variant="ghost"
                     size="sm"
                     className="w-full group-hover:bg-primary group-hover:text-primary-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (
+                        status === 'active' ||
+                        status === 'cancelled_active' ||
+                        status === 'renewing_soon'
+                      ) {
+                        // Store selected disease name in sessionStorage
+                        sessionStorage.setItem(
+                          'selectedDiseaseName',
+                          disease.name
+                        );
+                        navigate(`/`);
+                      } else {
+                        navigate(`/plans/${disease.id}`);
+                      }
+                    }}
                   >
                     {status === 'active' || status === 'cancelled_active'
-                      ? 'Open Chatbot →'
+                      ? 'Open Chat →'
                       : 'View Plans →'}
                   </Button>
                 </div>

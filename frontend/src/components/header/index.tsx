@@ -1,10 +1,12 @@
 import { memo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 
 import { useAudio, useAuth, useConfig } from '@chainlit/react-client';
 
 import AudioPresence from '@/components/AudioPresence';
 import ButtonLink from '@/components/ButtonLink';
+import { Button } from '@/components/ui/button';
 import { useSidebar } from '@/components/ui/sidebar';
 
 import ApiKeys from './ApiKeys';
@@ -12,7 +14,8 @@ import ChatProfiles from './ChatProfiles';
 import NewChatButton from './NewChat';
 import ShareButton from './Share';
 import SidebarTrigger from './SidebarTrigger';
-import { ThemeToggle } from './ThemeToggle';
+// TEMPORARILY DISABLED: Theme toggle import
+// import { ThemeToggle } from './ThemeToggle';
 import UserNav from './UserNav';
 
 interface HeaderLink {
@@ -26,6 +29,7 @@ interface HeaderLink {
 const Header = memo(() => {
   const { audioConnection } = useAudio();
   const navigate = useNavigate();
+  const location = useLocation();
   const { data } = useAuth();
   const { config } = useConfig();
   const { open, openMobile, isMobile } = useSidebar();
@@ -36,12 +40,28 @@ const Header = memo(() => {
 
   const links = (config?.ui?.header_links || []) as HeaderLink[];
 
+  // Show back button when on chat pages (home or thread pages)
+  const showBackButton =
+    location.pathname === '/' || location.pathname.startsWith('/thread');
+
   return (
     <div
       className="p-3 flex h-[60px] items-center justify-between gap-2 relative"
       id="header"
     >
-      <div className="flex items-center">
+      <div className="flex items-center gap-2">
+        {showBackButton && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate('/dashboard')}
+            className="hover:bg-primary hover:text-primary-foreground text-base"
+            title="Back to Dashboard"
+          >
+            <ArrowLeft className="w-5 h-5 mr-2" />
+            Back
+          </Button>
+        )}
         {historyEnabled ? !sidebarOpen ? <SidebarTrigger /> : null : null}
         {historyEnabled ? (
           !sidebarOpen ? (
@@ -81,7 +101,9 @@ const Header = memo(() => {
               target={link.target}
             />
           ))}
-        <ThemeToggle />
+        {/* TEMPORARILY DISABLED: Theme toggle button hidden */}
+        {/* TODO: Re-enable by uncommenting <ThemeToggle /> when dark theme support is needed */}
+        {/* <ThemeToggle /> */}
         <UserNav />
       </div>
     </div>
