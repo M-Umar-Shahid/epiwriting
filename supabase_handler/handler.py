@@ -125,7 +125,7 @@ async def handle_supabase_query(
             print("✨ Using refined query from LLM for analysis")
             query = refined_query
 
-        query_type, selected_tables, needs_visualization = await analyze_query_type(
+        query_type, selected_tables, needs_visualization, column_error_reasoning = await analyze_query_type(
             query, 
             disease_name=disease_name,
             available_tables=available_tables
@@ -133,6 +133,12 @@ async def handle_supabase_query(
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
 
+        # Check if query analyzer detected a missing column issue
+        if column_error_reasoning:
+            print(f"❌ Column validation error detected in reasoning: {column_error_reasoning}")
+            await loading_msg.remove()
+            await cl.Message(content=f"**Information Not Available**\n\n{column_error_reasoning}\n\nPlease check the available fields in the dataset or try a different query.").send()
+            return
 
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
