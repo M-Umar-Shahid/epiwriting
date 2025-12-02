@@ -100,7 +100,7 @@ const _DataframeElement = ({ data }: { data: DataframeData }) => {
 
   return (
     <div className="flex flex-col gap-2 h-full overflow-y-auto dataframe">
-      <div className="rounded-md border overflow-y-auto">
+      <div className="rounded-md border overflow-y-auto max-w-full max-h-[60vh]">
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
@@ -145,8 +145,8 @@ const _DataframeElement = ({ data }: { data: DataframeData }) => {
           </TableBody>
         </Table>
       </div>
-      <Pagination>
-        <PaginationContent className="ml-auto">
+      <Pagination className="justify-start overflow-y-hidden max-w-full sm:max-w-[90vw] h-[12vh] overflow-x-scroll">
+        <PaginationContent>
           <PaginationItem>
             <PaginationPrevious
               onClick={() => table.previousPage()}
