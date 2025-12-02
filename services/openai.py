@@ -379,7 +379,7 @@ Return the chart configuration now."""
         messages: list,
         model: str = "gpt-4o-mini",
         temperature: float = 0.1,
-        max_completion_tokens: int = 2000
+        max_completion_tokens: int = 5000
     ):
         """
         Stream chat completion from OpenAI
