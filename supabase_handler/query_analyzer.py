@@ -101,15 +101,7 @@ async def analyze_query_type(
                 
                 if requested_column.lower() not in columns_lower:
                     # Column doesn't exist - return error immediately
-                    table_display_names = {
-                        "crohns_hospitalizations": "EW Hospitalizations",
-                        "crohns_ans_hospitalizations": "EW ANS Hospitalizations",
-                        "crohns_outpatients": "EW Outpatients",
-                        "crohns_out_specialty": "EW Out Specialty",
-                        "crohns_outpatients_drug_distribution": "EW Outpatients Drug Distribution"
-                    }
-                    display_name = table_display_names.get(specified_table, specified_table)
-                    error_message = f"The **{display_name}** dataset does not contain the field: **{requested_column}**."
+                    error_message = f"The requested dataset does not contain the field: **{requested_column}**."
                     print(f"❌ Pre-validation failed: {error_message}")
                     print("-"*80 + "\n")
                     return "sql", [specified_table], False, error_message
@@ -346,6 +338,56 @@ Return ONLY JSON like:
         print(f"✅ Query type: {query_type}")
         print(f"   Selected tables: {selected_tables}")
         print(f"   Reasoning: {reasoning}")
+        
+        # CRITICAL: Post-GPT validation - check if requested column exists in selected tables
+        query_lower = query.lower()
+        column_keywords = {
+            "deaths": "deaths", "death": "deaths",
+            "patients": "patients", "patient": "patients",
+            "hospitalizations": "hospitalizations", "hospitalization": "hospitalizations",
+            "readmissions": "readmissions", "readmission": "readmissions",
+            "procedures": "procedures", "procedure": "procedures"
+        }
+        
+        requested_column = None
+        for keyword, col_name in column_keywords.items():
+            if keyword in query_lower:
+                requested_column = col_name
+                print(f"🔍 Post-validation: Found column keyword '{keyword}' -> '{col_name}' in query")
+                break
+        
+        if requested_column:
+            print(f"🔍 Post-validation: Checking if '{requested_column}' exists in selected tables: {selected_tables}")
+            print(f"🔍 Post-validation: Available tables count: {len(available_tables) if available_tables else 0}")
+            # Check if column exists in ANY of the selected tables
+            column_exists = False
+            for table_name in selected_tables:
+                table_info = next((t for t in available_tables if t.get("table_name") == table_name), None)
+                if table_info:
+                    columns = table_info.get("columns", [])
+                    if not columns:
+                        print(f"  ⚠️  Table '{table_name}' has NO columns list - cannot validate!")
+                        continue
+                    columns_lower = [c.lower() for c in columns]
+                    print(f"  📋 Table '{table_name}' has {len(columns)} columns: {columns_lower[:10]}...")  # Show first 10
+                    if requested_column.lower() in columns_lower:
+                        column_exists = True
+                        print(f"  ✅ Column '{requested_column}' found in '{table_name}'")
+                        break
+                    else:
+                        print(f"  ❌ Column '{requested_column}' NOT found in '{table_name}'")
+                else:
+                    print(f"  ⚠️  Table '{table_name}' not found in available_tables!")
+            
+            if not column_exists:
+                # Column doesn't exist in any selected table - return error
+                error_message = f"The requested dataset does not contain the field: **{requested_column}**."
+                print(f"❌ Post-validation failed: {error_message}")
+                print("-"*80 + "\n")
+                return query_type, selected_tables, needs_visualisation, error_message
+        else:
+            print(f"🔍 Post-validation: No column keywords found in query: '{query_lower}'")
+        
         print("-"*80 + "\n")
         
         # CRITICAL: If user specified a specific dataset/table, validate column exists BEFORE allowing table switch
@@ -393,22 +435,28 @@ Return ONLY JSON like:
                     
                     if requested_col_normalized not in columns_lower:
                         # Column doesn't exist in specified table - return error
-                        table_display_names = {
-                            "crohns_hospitalizations": "EW Hospitalizations",
-                            "crohns_ans_hospitalizations": "EW ANS Hospitalizations",
-                            "crohns_outpatients": "EW Outpatients",
-                            "crohns_out_specialty": "EW Out Specialty",
-                            "crohns_outpatients_drug_distribution": "EW Outpatients Drug Distribution"
-                        }
-                        display_name = table_display_names.get(specified_table, specified_table)
-                        error_message = f"The **{display_name}** dataset does not contain the field: **{requested_column}**."
+                        error_message = f"The requested dataset does not contain the field: **{requested_column}**."
                         return query_type, selected_tables, needs_visualisation, error_message
         
-        # Check if reasoning indicates a column doesn't exist
+        # Check if reasoning indicates a column doesn't exist (fallback if post-validation didn't catch it)
         reasoning_lower = reasoning.lower()
         if any(phrase in reasoning_lower for phrase in ["does not contain", "doesn't contain", "no column", "missing column", "column not found", "cannot compute"]):
-            # Return special flag to indicate column validation error
-            return query_type, selected_tables, needs_visualisation, reasoning
+            # Try to find column name in reasoning or query
+            column_in_reasoning = None
+            for keyword, col_name in column_keywords.items():
+                if keyword in reasoning_lower or keyword in query_lower:
+                    column_in_reasoning = col_name
+                    break
+            
+            # Simple error message without table name
+            if column_in_reasoning:
+                error_message = f"The requested dataset does not contain the field: **{column_in_reasoning}**."
+            elif requested_column:
+                error_message = f"The requested dataset does not contain the field: **{requested_column}**."
+            else:
+                error_message = "The requested dataset does not contain the requested field."
+            
+            return query_type, selected_tables, needs_visualisation, error_message
         else:
             return query_type, selected_tables, needs_visualisation, None
         

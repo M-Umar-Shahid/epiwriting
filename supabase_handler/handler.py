@@ -15,9 +15,11 @@ from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
+from utils.constants import get_table_display_name
 import json
 
 openai_service = get_openai_service()
+
 
 
 async def handle_supabase_query(
@@ -60,6 +62,9 @@ async def handle_supabase_query(
         from supabase_handler.table_discovery import discover_tables_for_disease
         available_tables = discover_tables_for_disease(disease_name)
 
+        # Store original query before any refinement
+        original_query = query
+
         # Optional pre-step: refine user query using LLM with column context
         async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
             try:
@@ -87,6 +92,9 @@ async def handle_supabase_query(
                     - Use only columns that exist in the provided inventory.
                     - Do not invent columns.
                     - Preserve the user's core intent and vocabulary.
+                    - CRITICAL: Preserve ALL state abbreviations and filters (e.g., "sp", "rj", "SP", "RJ", "São Paulo", etc.)
+                    - CRITICAL: Preserve ALL gender filters (e.g., "female", "male", "f", "m")
+                    - CRITICAL: Preserve ALL year/date filters mentioned in the query
                     - Do not specify the table name yourself if it is not in the user query.
                     - If the query does not ask for records then do not change it leave it as it is
                     - If the query is for the textual data then don't change it (like give study example or cases using data you have) then do not change it leave it as it is .
@@ -106,8 +114,7 @@ async def handle_supabase_query(
                 }
 
                 resp = await openai_service.client.chat.completions.create(
-                    model="gpt-5-nano",
-                max_completion_tokens=8000,  # Increased for more detailed responses
+                    model="gpt-5-nano",# Increased for more detailed responses
                     messages=[prompt],
                     response_format={"type": "json_object"}
                 )
@@ -121,16 +128,27 @@ async def handle_supabase_query(
                 print(f"⚠️  LLM query refinement failed: {e}")
                 return None
 
-        refined_query = await _llm_improve_user_query(query, available_tables, openai_service)
+        print("\n" + "="*80)
+        print("🔄 QUERY REFINEMENT")
+        print("="*80)
+        print(f"  Original query: {original_query}")
+        
+        refined_query = await _llm_improve_user_query(original_query, available_tables, openai_service)
         if refined_query:
-            print("✨ Using refined query from LLM for analysis")
-            query = refined_query
+            print(f"  ✨ Refined query: {refined_query}")
+            print("="*80 + "\n")
+            # Use refined query for table selection analysis
+            query_for_analysis = refined_query
+        else:
+            print("  ℹ️  No refinement applied (using original query)")
+            print("="*80 + "\n")
+            query_for_analysis = original_query
 
         query_type, selected_tables, needs_visualization, column_error_reasoning = await analyze_query_type(
-            query, 
+            query_for_analysis, 
             disease_name=disease_name,
             available_tables=available_tables,
-            chat_history=history_text
+            chat_history=history_text,
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
@@ -150,7 +168,8 @@ async def handle_supabase_query(
             print("📊 Step 2: Executing SQL query...")
             loading_msg.content = "🔍 Searching database records..."
             await loading_msg.update()
-            results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
+            # Use original query (not refined) for SQL execution to preserve all filters
+            results = await execute_sql_query(original_query, selected_tables=selected_tables, available_tables=available_tables)
             print(f"✅ SQL query executed. Results: {len(results)} records")
             
             # Check if results are aggregate results
@@ -169,7 +188,7 @@ async def handle_supabase_query(
                     
                     # Generate narrative from aggregate results (streaming)
                     narrative_generated = await generate_aggregate_narrative(
-                        query=query,
+                        query=original_query,
                         aggregate_results=aggregate_text
                     )
                     
@@ -193,7 +212,7 @@ async def handle_supabase_query(
                         # Generate narrative response using GPT (streaming)
                         print("📝 Calling GPT to generate narrative...")
                         narrative_generated = await generate_hybrid_narrative(
-                            query=query,
+                            query=original_query,
                             insights=insights,
                             top_records=top_records,
                             total_records=len(results)
@@ -657,36 +676,13 @@ Context from RAG: {context}
         # Step 3: Format results for LLM
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
         if not results:
-            print("⚠️  No results found, generating empty response message")
-            loading_msg.content = "🤖 Preparing response..."
-            await loading_msg.update()
-            
-            system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
-            If no data is found, explain this clearly to the user and suggest alternative queries."""
-            
-            messages = [
-                build_system_message(system_prompt),
-                build_user_message(f"User query: {query}\n\nNo data was found in the database for this query.")
-            ]
-            
-            msg = cl.Message(content="")
-            
-            stream = await openai_service.stream_chat_completion(
-                messages=messages,
-                model="gpt-5-nano"
-            )
-            
-            first_token = True
-            async for part in stream:
-                if token := part.choices[0].delta.content or "":
-                    if first_token:
-                        await loading_msg.remove()
-                        first_token = False
-                    await msg.stream_token(token)
-            
-            await msg.update()
+            print("⚠️  No results found, sending simple message")
+            try:
+                await loading_msg.remove()
+            except:
+                pass
+            await cl.Message(content="I couldn't find any records matching your query. Please try rephrasing or adjusting your search criteria.").send()
             return
-        
         async def _build_auto_chart_config(df: pd.DataFrame, q: str, openai_service) -> Dict[str, Any] | None:
             """
             LLM-driven column + chart selector with safe fallback.
@@ -1182,13 +1178,16 @@ async def generate_hybrid_narrative(
     # Format top records for context
     records_text = format_record_list(top_records[:10])  # Limit to 10 for token efficiency
     
-    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights and sample records to generate a clear, informative narrative response that:
-1. Directly addresses the user's query
-2. Highlights key findings and patterns
-3. Provides context and interpretation
-4. Mentions that a detailed data table is shown below
+    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights and sample records to generate a clear, informative narrative response.
 
-Keep the response concise (2-4 paragraphs) and focus on actionable insights."""
+CRITICAL RULES:
+1. If the user's query asks for a specific field/column that is NOT present in the sample records or insights, clearly state that the field does not exist in this dataset. Do NOT speculate or provide workarounds.
+2. Only discuss data that is actually present in the provided insights and sample records.
+3. Do NOT make assumptions about missing fields or suggest alternative approaches.
+4. Keep the response concise (2-3 paragraphs) and factual.
+5. If the requested field is missing, simply state: "The [field name] field is not available in this dataset."
+
+Focus on what the data actually shows, not what it might show."""
     
     user_message = f"""User Query: "{query}"
 
@@ -1198,7 +1197,7 @@ Data Insights:
 Sample Records (showing top {len(top_records)} of {total_records} total records):
 {records_text}
 
-Generate a narrative response that explains what the data shows and answers the user's query. The full data table will be displayed below, so focus on interpretation and insights."""
+Generate a narrative response that directly answers the user's query based ONLY on the data provided. If the query asks for a field that is not in the data, clearly state that the field is not available in this dataset. Do not speculate or provide workarounds."""
     
     try:
         messages = [

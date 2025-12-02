@@ -246,6 +246,7 @@ Return a JSON object with filters and aggregation instructions:
     "region": "region name or null",
     "year": {{"gte": min_year, "lte": max_year}} or null,
     "month": "month name or null",
+    "gender": "gender value(s) in LOWERCASE letter or null (e.g., 'f', 'm', ['f', 'm'])",
     "limit": number of results or null (if null, will fetch all records),
     "aggregations": {{
         "needed": true/false,
@@ -301,7 +302,17 @@ CRITICAL RULES:
    - Extract month names if mentioned
    - If not mentioned, set to null
 
-4. LIMIT:
+4. GENDER FILTERING:
+   - Extract gender values from phrases like "female", "male", "women", "men", "females", "males"
+   - ALL gender values in the database are stored as SINGLE LOWERCASE LETTERS: "f" for female, "m" for male
+   - You MUST convert any gender mentions to single lowercase letters
+   - Common mappings:
+     * "female", "females", "women", "woman", "f" → "f"
+     * "male", "males", "men", "man", "m" → "m"
+   - For multiple genders, return an array: ["f", "m"]
+   - If no gender is mentioned, set "gender" to null
+
+5. LIMIT:
    - Only set "limit" if the user explicitly asks for a specific number of results
    - Otherwise, set "limit" to null to fetch all matching records
 
@@ -323,6 +334,12 @@ Examples (assuming current year is {current_year}):
 
 - "All records from Minas Gerais"
   -> {{"state": "mg", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "provide data records of female from outpatients"
+  -> {{"gender": "f", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "show me male patients from São Paulo"
+  -> {{"state": "sp", "gender": "m", "limit": null, "aggregations": {{"needed": false}}}}
 
 - "give me the avg_hosp_amount records only from 2016. Give me all the records"
   -> {{"year": {{"gte": 2016, "lte": 2016}}, "limit": null, "aggregations": {{"needed": false}}}}
@@ -421,6 +438,18 @@ Examples (assuming current year is {current_year}):
                     query = query.eq("month", month_value)
                     query_params["filters"].append(f"month = '{month_value}'")
             
+            if filters.get("gender"):
+                # Normalize gender to lowercase before applying
+                gender_value = ensure_lowercase(filters["gender"])
+                
+                # Handle multiple genders (array)
+                if isinstance(gender_value, list):
+                    query = query.in_("gender", gender_value)
+                    query_params["filters"].append(f"gender IN {gender_value}")
+                elif gender_value:
+                    query = query.eq("gender", gender_value)
+                    query_params["filters"].append(f"gender = '{gender_value}'")
+            
             # Check if aggregations are needed
             aggregations = filters.get("aggregations", {})
             needs_aggregation = aggregations.get("needed", False)
@@ -514,6 +543,16 @@ Examples (assuming current year is {current_year}):
                         month_value = ensure_lowercase(filters["month"])
                         if month_value:
                             batch_query = batch_query.eq("month", month_value)
+                    
+                    if filters.get("gender"):
+                        # Normalize gender to lowercase before applying
+                        gender_value = ensure_lowercase(filters["gender"])
+                        
+                        # Handle multiple genders (array)
+                        if isinstance(gender_value, list):
+                            batch_query = batch_query.in_("gender", gender_value)
+                        elif gender_value:
+                            batch_query = batch_query.eq("gender", gender_value)
                     
                     # Calculate how many records we can still fetch in this batch
                     remaining_slots = MAX_RECORDS - len(results)
