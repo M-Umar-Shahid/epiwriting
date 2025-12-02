@@ -1,0 +1,635 @@
+"""
+SQL query handler for structured queries
+"""
+
+from supabase_handler.service import SupabaseService
+from services.openai import get_openai_service
+from typing import List, Dict, Any, Union
+import json
+
+
+def compute_aggregations(results: List[Dict[str, Any]], aggregations: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Compute SQL-style aggregations on fetched records.
+    
+    Args:
+        results: List of database records
+        aggregations: Aggregation configuration from GPT
+        
+    Returns:
+        List of aggregated results (one row per group)
+    """
+    if not results:
+        return []
+    
+    import pandas as pd
+    import numpy as np
+    
+    df = pd.DataFrame(results)
+    
+    group_by = aggregations.get("group_by", [])
+    metrics = aggregations.get("metrics", [])
+    
+    # If no metrics specified, return empty
+    if not metrics:
+        return []
+    
+    # If no group_by, aggregate all records into one row
+    if not group_by:
+        agg_result = {}
+        for metric in metrics:
+            field = metric.get("field")
+            func = metric.get("function", "sum").lower()
+            
+            # Handle record count specially
+            if field == "id" or field == "record" or (field is None and func == "count"):
+                agg_result["record_count"] = len(results)
+                continue
+            
+            if field not in df.columns:
+                continue
+            
+            values = df[field].dropna()
+            if len(values) == 0:
+                continue
+            
+            # Compute aggregation
+            if func == "sum":
+                agg_result[f"{field}_sum"] = float(values.sum())
+            elif func == "avg" or func == "average":
+                agg_result[f"{field}_avg"] = float(values.mean())
+            elif func == "count":
+                agg_result[f"{field}_count"] = int(len(values))
+            elif func == "min":
+                agg_result[f"{field}_min"] = float(values.min())
+            elif func == "max":
+                agg_result[f"{field}_max"] = float(values.max())
+        
+        # Add record count if not already included
+        if "record_count" not in agg_result and not any(m.get("field") in ["id", "record"] or (m.get("field") is None and m.get("function") == "count") for m in metrics):
+            agg_result["record_count"] = len(results)
+        
+        return [agg_result]
+    
+    # Group by specified fields
+    grouped = df.groupby(group_by)
+    agg_results = []
+    
+    for group_key, group_df in grouped:
+        # Handle single vs multiple group_by fields
+        if isinstance(group_key, tuple):
+            group_dict = dict(zip(group_by, group_key))
+        else:
+            group_dict = {group_by[0]: group_key}
+        
+        # Compute metrics for this group
+        for metric in metrics:
+            field = metric.get("field")
+            func = metric.get("function", "sum").lower()
+            
+            if field not in group_df.columns:
+                continue
+            
+            values = group_df[field].dropna()
+            if len(values) == 0:
+                continue
+            
+            # Compute aggregation
+            if func == "sum":
+                group_dict[f"{field}_sum"] = float(values.sum())
+            elif func == "avg" or func == "average":
+                group_dict[f"{field}_avg"] = float(values.mean())
+            elif func == "count":
+                group_dict[f"{field}_count"] = int(len(values))
+            elif func == "min":
+                group_dict[f"{field}_min"] = float(values.min())
+            elif func == "max":
+                group_dict[f"{field}_max"] = float(values.max())
+        
+        # Add record count for this group
+        group_dict["record_count"] = len(group_df)
+        
+        agg_results.append(group_dict)
+    
+    return agg_results
+
+
+def ensure_lowercase(value: Union[str, List[str], None]) -> Union[str, List[str], None]:
+    """
+    Ensure state values are lowercase to match database storage.
+    This is a simple normalization function - all filtering logic is handled by GPT.
+    
+    Args:
+        value: State value(s) as string or list of strings
+        
+    Returns:
+        Lowercase value(s) or None
+    """
+    if value is None:
+        return None
+    
+    if isinstance(value, list):
+        return [v.lower().strip() if isinstance(v, str) else v for v in value]
+    
+    if isinstance(value, str):
+        return value.lower().strip()
+    
+    return value
+
+
+async def execute_sql_query(
+    query_text: str,
+    selected_tables: List[str] = None,
+    available_tables: List[Dict[str, Any]] = None
+) -> List[Dict[str, Any]]:
+    """
+    Execute SQL query on selected tables using GPT to generate query
+    
+    Args:
+        query_text: User's query text (used to generate SQL)
+        selected_tables: List of table names to query (e.g., ["crohns_hospitalizations"])
+        available_tables: List of table info dicts with schema information
+        
+    Returns:
+        List of records from the database
+    """
+    from datetime import datetime
+    
+    client = SupabaseService.get_client()
+    openai_service = get_openai_service()
+    
+    # Default to single table if not provided (backward compatibility)
+    if selected_tables is None or not selected_tables:
+        selected_tables = ["crohns_hospitalizations"]
+    
+    # Get current date for relative date queries
+    current_date = datetime.now()
+    current_year = current_date.year
+    
+    # Build schema information for all selected tables
+    schema_sections = []
+    table_info_map = {}
+    
+    if available_tables:
+        # Create a map of table_name -> table_info
+        table_info_map = {t["table_name"]: t for t in available_tables}
+    
+    for table_name in selected_tables:
+        table_info = table_info_map.get(table_name, {})
+        columns = table_info.get("columns", [])
+        description = table_info.get("description", "")
+        
+        if columns:
+            columns_str = "\n".join([f"- {col}" for col in columns])
+            schema_sections.append(f"""Table: {table_name}
+{description}
+Columns:
+{columns_str}""")
+        else:
+            # Fallback: use basic schema if columns not available
+            schema_sections.append(f"""Table: {table_name}
+{description}
+Columns: (columns will be discovered at query time)""")
+    
+    schema = "\n\n".join(schema_sections)
+    
+    brazilian_states_mapping = """BRAZILIAN STATE MAPPINGS (use lowercase 2-letter abbreviations):
+- São Paulo / Sao Paulo → "sp"
+- Rio de Janeiro → "rj"
+- Minas Gerais → "mg"
+- Espírito Santo / Espirito Santo → "es"
+- Bahia → "ba"
+- Pernambuco → "pe"
+- Ceará / Ceara → "ce"
+- Pará / Para → "pa"
+- Santa Catarina → "sc"
+- Goiás / Goias → "go"
+- Paraná / Parana → "pr"
+- Maranhão / Maranhao → "ma"
+- Paraíba / Paraiba → "pb"
+- Amazonas → "am"
+- Distrito Federal → "df"
+- Rio Grande do Sul → "rs"
+- Rio Grande do Norte → "rn"
+- Mato Grosso → "mt"
+- Alagoas → "al"
+- Piauí / Piaui → "pi"
+- Sergipe → "se"
+- Roraima → "rr"
+- Tocantins → "to"
+- Acre → "ac"
+- Amapá / Amapa → "ap"
+- Mato Grosso do Sul → "ms"
+"""
+    
+    prompt = f"""Convert the user query into Supabase query filters and aggregation instructions.
+
+{schema}
+
+{brazilian_states_mapping}
+
+CURRENT DATE CONTEXT:
+- Current date: {current_date.strftime('%Y-%m-%d')}
+- Current year: {current_year}
+- NOTE : Keep the current year and date in mind when extracting year ranges for filters
+
+User query: "{query_text}"
+
+CRITICAL: Distinguish between asking for RECORDS vs asking for AGGREGATIONS:
+- "give me records", "show me records", "all records", "list records" = NO aggregation (needed: false)
+- "what is the average", "calculate the sum", "total number", "how many" = YES aggregation (needed: true)
+- Just mentioning a column name (e.g., "avg_hosp_amount") does NOT mean aggregation - it means they want records with that column
+
+Return a JSON object with filters and aggregation instructions:
+{{
+    "state": "state abbreviation(s) in LOWERCASE or null",
+    "region": "region name in LOWERCASE (e.g., 'southeast', 'northeast', 'south', 'north', 'midwest') or null",
+    "year": {{"gte": min_year, "lte": max_year}} or null,
+    "month": "month name in LOWERCASE or null",
+    "gender": "gender value in LOWERCASE ('f' for female, 'm' for male) or null",
+    "limit": number of results or null (if null, will fetch all records),
+    "aggregations": {{
+        "needed": true/false,
+        "group_by": ["field1", "field2"] or null,
+        "metrics": [
+            {{"field": "hospitalizations", "function": "sum"}},
+            {{"field": "hospitalizations", "function": "avg"}},
+            {{"field": "patients", "function": "count"}}
+        ] or null
+    }}
+}}
+
+AGGREGATION RULES:
+- ONLY set "aggregations.needed" to true if the user explicitly asks for aggregated statistics like:
+  * "what is the average of...", "calculate the sum of...", "total number of...", "how many...", "count of..."
+  * "average hospitalization", "total patients", "sum of deaths"
+  * "record count", "number of records" (when asking for count, not the records themselves)
+- DO NOT set "aggregations.needed" to true if the user asks for:
+  * "give me records", "show me records", "all records", "list records", "get records"
+  * "give me [column_name] records" (e.g., "give me avg_hosp_amount records" = individual records with that column)
+  * "records from...", "data from...", "information from..."
+  * Just mentioning a column name (like "avg_hosp_amount") does NOT mean aggregation - it means they want records with that column
+- "group_by": List of fields to group by (e.g., ["state"], ["year"], ["state", "year"])
+- "metrics": Array of metric objects with:
+  - "field": column name (hospitalizations, patients, deaths, readmissions, avg_age, avg_stay, etc.)
+  - "function": "sum", "avg", "count", "min", "max"
+- If user asks for "record count" or "number of records" (as a statistic), use count aggregation
+- If user asks for "total hospitalizations" or "sum of hospitalizations", use sum on hospitalizations
+- If user asks for "average hospitalization" (as a statistic), use avg on hospitalizations
+- If user asks for "records" or "all records" or "give me records", set "aggregations.needed" to false
+
+CRITICAL RULES:
+1. STATE FILTERING:
+   - ALL state values in the database are stored in LOWERCASE (e.g., "sp", "rj", "mg")
+   - You MUST convert any state names or abbreviations to lowercase 2-letter abbreviations
+   - Use the Brazilian state mappings above to convert full names to abbreviations
+   - If user mentions "SP", "RJ", etc., convert to "sp", "rj"
+   - For multiple states, return an array: ["sp", "rj"]
+   - If no state is mentioned, set "state" to null
+
+2. YEAR FILTERING:
+   - Extract year ranges from phrases like "last 4 years", "past 3 years", "2020-2023", etc.
+   - IMPORTANT: Use the CURRENT YEAR ({current_year}) provided above to calculate relative dates
+   - "last N years" means: from (current_year - N + 1) to current_year (inclusive)
+   - "past N years" means: from (current_year - N + 1) to current_year (inclusive)
+   - "last year" means: current_year - 1
+   - Use {{"gte": min_year, "lte": max_year}} for ranges
+   - Use a single integer for a specific year
+   - If no year is mentioned, set "year" to null
+
+3. REGION, MONTH, AND GENDER:
+   - Extract region names if mentioned
+   - ALL region values in the database are stored in LOWERCASE (e.g., "southeast", "northeast", "south", "north", "midwest")
+   - You MUST convert any region names to lowercase (e.g., "Southeast" → "southeast", "Northeast" → "northeast")
+   - Extract month names if mentioned
+   - ALL month values in the database are stored in LOWERCASE (e.g., "april", "january", "march")
+   - You MUST convert any month names to lowercase (e.g., "April" → "april", "January" → "january")
+   - Extract gender if mentioned
+   - ALL gender values in the database are stored as SINGLE LOWERCASE LETTERS: "f" for female, "m" for male
+   - You MUST convert any gender mentions to the single letter format:
+     * "female", "Female", "FEMALE", "F" → "f"
+     * "male", "Male", "MALE", "M" → "m"
+   - If not mentioned, set to null
+
+4. LIMIT:
+   - Only set "limit" if the user explicitly asks for a specific number of results
+   - Otherwise, set "limit" to null to fetch all matching records
+
+Examples (assuming current year is {current_year}):
+- "What are the hospitalization numbers in São Paulo and Rio de Janeiro for the last 4 years?"
+  -> {{"state": ["sp", "rj"], "year": {{"gte": {current_year - 3}, "lte": {current_year}}}, "limit": null}}
+
+- "Hospitalisation records from sao Paulo and rio de janeiro in past 4 years"
+  -> {{"state": ["sp", "rj"], "year": {{"gte": {current_year - 3}, "lte": {current_year}}}, "limit": null}}
+
+- "What are the hospitalization numbers in SP and RJ for the last 4 years"
+  -> {{"state": ["sp", "rj"], "year": {{"gte": {current_year - 3}, "lte": {current_year}}}, "limit": null}}
+
+- "Show me data for São Paulo in 2023"
+  -> {{"state": "sp", "year": {{"gte": 2023, "lte": 2023}}, "limit": null}}
+
+- "Show me the first 10 records"
+  -> {{"limit": 10}}
+
+- "All records from Minas Gerais"
+  -> {{"state": "mg", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "give me year by year for southeast region"
+  -> {{"region": "southeast", "limit": null, "aggregations": {{"needed": true, "group_by": ["year"], "metrics": [{{"field": "hospitalizations", "function": "sum"}}]}}}}
+
+- "Show me data for Southeast region"
+  -> {{"region": "southeast", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "Show me records for female patients"
+  -> {{"gender": "f", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "Give me data for male patients in São Paulo"
+  -> {{"state": "sp", "gender": "m", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "give me the avg_hosp_amount records only from 2016. Give me all the records"
+  -> {{"year": {{"gte": 2016, "lte": 2016}}, "limit": null, "aggregations": {{"needed": false}}}}
+
+- "show me records with avg_hosp_amount from 2016"
+  -> {{"year": {{"gte": 2016, "lte": 2016}}, "limit": null, "aggregations": {{"needed": false}}}}
+
+- "record count"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "id", "function": "count"}}]}}}}
+
+- "what is the average hospitalization"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "avg"}}]}}}}
+
+- "number of hospitalizations"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "sum"}}]}}}}
+
+- "total patients and deaths"
+  -> {{"aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "patients", "function": "sum"}}, {{"field": "deaths", "function": "sum"}}]}}}}
+
+- "average hospitalization by state"
+  -> {{"aggregations": {{"needed": true, "group_by": ["state"], "metrics": [{{"field": "hospitalizations", "function": "avg"}}]}}}}
+
+- "total hospitalizations and deaths in São Paulo"
+  -> {{"state": "sp", "aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "sum"}}, {{"field": "deaths", "function": "sum"}}]}}}}"""
+
+    try:
+        messages = [
+            {"role": "system", "content": "You are a query analyzer. Return only valid JSON."},
+            {"role": "user", "content": prompt}
+        ]
+        
+        response = await openai_service.client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            temperature=0.1,
+            response_format={"type": "json_object"}
+        )
+        
+        filters = json.loads(response.choices[0].message.content)
+        
+        # Query multiple tables and combine results
+        all_results = []
+        
+        for table_name in selected_tables:
+            print(f"\n📊 Querying table: {table_name}")
+            
+            # Build query using Supabase query builder
+            query = client.table(table_name).select("*")
+            
+            # Track query parameters for printing
+            query_params = {
+                "table": table_name,
+                "select": "*",
+                "filters": []
+            }
+            
+            # Apply filters from GPT response
+            # All filtering logic is handled by GPT - we just apply what it returns
+            
+            if filters.get("state"):
+                # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+                state_value = ensure_lowercase(filters["state"])
+                
+                # Handle multiple states (array)
+                if isinstance(state_value, list):
+                    query = query.in_("state", state_value)
+                    query_params["filters"].append(f"state IN {state_value}")
+                elif state_value:
+                    query = query.eq("state", state_value)
+                    query_params["filters"].append(f"state = '{state_value}'")
+            
+            if filters.get("region"):
+                # Ensure lowercase to match database storage (all text fields are lowercase)
+                region_value = ensure_lowercase(filters["region"])
+                query = query.eq("region", region_value)
+                query_params["filters"].append(f"region = '{region_value}'")
+            
+            if filters.get("year"):
+                year_filter = filters["year"]
+                if isinstance(year_filter, dict):
+                    if "gte" in year_filter:
+                        query = query.gte("year", year_filter["gte"])
+                        query_params["filters"].append(f"year >= {year_filter['gte']}")
+                    if "lte" in year_filter:
+                        query = query.lte("year", year_filter["lte"])
+                        query_params["filters"].append(f"year <= {year_filter['lte']}")
+                elif isinstance(year_filter, int):
+                    query = query.eq("year", year_filter)
+                    query_params["filters"].append(f"year = {year_filter}")
+            
+            if filters.get("month"):
+                # Ensure lowercase to match database storage (all text fields are lowercase)
+                month_value = ensure_lowercase(filters["month"])
+                query = query.eq("month", month_value)
+                query_params["filters"].append(f"month = '{month_value}'")
+            
+            if filters.get("gender"):
+                # Gender is stored as single lowercase letter: "f" or "m"
+                # Normalize to single letter format
+                gender_value = filters["gender"]
+                if isinstance(gender_value, str):
+                    gender_value = gender_value.lower().strip()
+                    # Convert "female" to "f", "male" to "m"
+                    if gender_value in ["female", "f"]:
+                        gender_value = "f"
+                    elif gender_value in ["male", "m"]:
+                        gender_value = "m"
+                    # If it's already "f" or "m", keep it
+                    if gender_value in ["f", "m"]:
+                        query = query.eq("gender", gender_value)
+                        query_params["filters"].append(f"gender = '{gender_value}'")
+            
+            # Check if aggregations are needed
+            aggregations = filters.get("aggregations", {})
+            needs_aggregation = aggregations.get("needed", False)
+            
+            # If aggregations are needed, we'll compute them after fetching records
+            if needs_aggregation:
+                query_params["aggregations"] = aggregations
+                print(f"  Aggregations: {aggregations}")
+            
+            # Print the query being executed
+            print("\n" + "="*80)
+            print("📋 EXECUTING QUERY:")
+            print("="*80)
+            print(f"  Table: {query_params['table']}")
+            print(f"  Select: {query_params['select']}")
+            if query_params["filters"]:
+                print(f"  Filters:")
+                for filter_item in query_params["filters"]:
+                    print(f"    - {filter_item}")
+            else:
+                print(f"  Filters: None (fetching all records)")
+            
+            # Remove limit to get all records, or set a very high limit
+            # Check if user wants all records or if there's a specific limit in the query
+            limit = filters.get("limit")
+            use_pagination = False
+            if limit is not None and isinstance(limit, int) and limit > 0 and limit <= 1000:
+                # User specified a reasonable limit that fits in one request
+                query = query.limit(limit)
+                query_params["limit"] = limit
+                print(f"  Limit: {limit} (user specified)")
+            elif limit is not None and isinstance(limit, int) and limit > 1000:
+                # User specified a limit > 1000, need pagination
+                query_params["limit"] = f"{limit} (will use pagination)"
+                use_pagination = True
+                print(f"  Limit: {limit} (user specified, will use pagination)")
+            else:
+                # No limit specified or null - get all records using pagination
+                query_params["limit"] = "All records (using pagination)"
+                use_pagination = True
+                print(f"  Limit: None (fetching all matching records using pagination)")
+            print("="*80 + "\n")
+            
+            # Execute query with pagination if needed
+            if use_pagination:
+                # Supabase PostgREST has a default max limit of 1000 records per request
+                # We need to paginate to get all records
+                BATCH_SIZE = 1000
+                MAX_RECORDS = 40000  # Maximum total records to fetch
+                results = []
+                offset = 0
+                
+                while True:
+                    # Check if we've reached the maximum record limit
+                    if len(results) >= MAX_RECORDS:
+                        print(f"  ⚠️  Reached maximum record limit ({MAX_RECORDS}). Stopping pagination.")
+                        results = results[:MAX_RECORDS]
+                        break
+                    
+                    # Build query for this batch
+                    batch_query = client.table(table_name).select("*")
+                    
+                    # Reapply all filters from GPT response
+                    if filters.get("state"):
+                        # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+                        state_value = ensure_lowercase(filters["state"])
+                        
+                        if isinstance(state_value, list):
+                            batch_query = batch_query.in_("state", state_value)
+                        elif state_value:
+                            batch_query = batch_query.eq("state", state_value)
+                    
+                    if filters.get("region"):
+                        # Ensure lowercase to match database storage
+                        region_value = ensure_lowercase(filters["region"])
+                        batch_query = batch_query.eq("region", region_value)
+                    
+                    if filters.get("year"):
+                        year_filter = filters["year"]
+                        if isinstance(year_filter, dict):
+                            if "gte" in year_filter:
+                                batch_query = batch_query.gte("year", year_filter["gte"])
+                            if "lte" in year_filter:
+                                batch_query = batch_query.lte("year", year_filter["lte"])
+                        elif isinstance(year_filter, int):
+                            batch_query = batch_query.eq("year", year_filter)
+                    
+                    if filters.get("month"):
+                        # Ensure lowercase to match database storage
+                        month_value = ensure_lowercase(filters["month"])
+                        batch_query = batch_query.eq("month", month_value)
+                    
+                    if filters.get("gender"):
+                        # Gender is stored as single lowercase letter: "f" or "m"
+                        gender_value = filters["gender"]
+                        if isinstance(gender_value, str):
+                            gender_value = gender_value.lower().strip()
+                            # Convert "female" to "f", "male" to "m"
+                            if gender_value in ["female", "f"]:
+                                gender_value = "f"
+                            elif gender_value in ["male", "m"]:
+                                gender_value = "m"
+                            # If it's already "f" or "m", keep it
+                            if gender_value in ["f", "m"]:
+                                batch_query = batch_query.eq("gender", gender_value)
+                    
+                    # Calculate how many records we can still fetch in this batch
+                    remaining_slots = MAX_RECORDS - len(results)
+                    current_batch_size = min(BATCH_SIZE, remaining_slots)
+                    
+                    # Apply pagination
+                    batch_query = batch_query.range(offset, offset + current_batch_size - 1)
+                    
+                    # Execute batch query
+                    batch_response = batch_query.execute()
+                    batch_results = batch_response.data if batch_response.data else []
+                    
+                    if not batch_results:
+                        # No more records
+                        break
+                    
+                    results.extend(batch_results)
+                    
+                    # If we've reached the max limit, stop
+                    if len(results) >= MAX_RECORDS:
+                        results = results[:MAX_RECORDS]
+                        break
+                    
+                    # If we got fewer records than the batch size, we've reached the end
+                    if len(batch_results) < current_batch_size:
+                        break
+                    
+                    # Check if we've reached the user-specified limit
+                    if limit is not None and isinstance(limit, int) and len(results) >= limit:
+                        results = results[:limit]
+                        break
+                    
+                    offset += current_batch_size
+                
+            else:
+                # Single query execution (limit <= 1000)
+                response = query.execute()
+                results = response.data if response.data else []
+            
+            # Add table name to each result for tracking
+            for result in results:
+                result["_table_name"] = table_name
+            
+            # If aggregations are needed, compute them per table
+            if needs_aggregation:
+                print(f"\n📊 Computing aggregations for {table_name}...")
+                aggregate_results = compute_aggregations(results, aggregations)
+                print(f"✅ Aggregations computed for {table_name}. Returning {len(aggregate_results)} aggregate rows")
+                # Mark as aggregate results and add table name
+                for result in aggregate_results:
+                    result["_is_aggregate"] = True
+                    result["_table_name"] = table_name
+                all_results.extend(aggregate_results)
+            else:
+                all_results.extend(results)
+            
+            print(f"✅ Table {table_name}: {len(results)} records retrieved")
+        
+        # If aggregations were computed, return aggregated results
+        if needs_aggregation:
+            print(f"\n✅ Total aggregated results from {len(selected_tables)} table(s): {len(all_results)} rows")
+            return all_results
+        
+        print(f"\n✅ Total results from {len(selected_tables)} table(s): {len(all_results)} records")
+        return all_results
+        
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return []
+
