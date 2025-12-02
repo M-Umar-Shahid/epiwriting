@@ -214,7 +214,7 @@ async def _fallback_python_similarity_search(
                 total_count = 10000  # Estimate, will fetch in parallel batches
         else:
             # Cap at reasonable limit for fallback (don't fetch millions)
-            total_count = min(total_count, 50000)  # Max 50k records for fallback
+            total_count = min(total_count, 3000)  
     except Exception as e:
         print(f"⚠️  Could not get count, using sequential fetching: {e}")
         total_count = None
