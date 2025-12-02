@@ -571,45 +571,12 @@ You guide users in study design using the **PICOT framework** and ensure alignme
 
 ## Data Extraction - CRITICAL
 - **ALWAYS extract exact field values from the retrieved data records.**
-- **ALWAYS specify which dataset the data comes from** when providing counts, totals, or values
-  - Example: "Based on **EW Hospitalizations** dataset, the total number of hospitalizations is..."
-  - Example: "From **EW Outpatients** dataset, there are X patients..."
-  - This is especially important when multiple datasets have similar column names
 
-- **When multiple datasets have the same column name** (e.g., "Number of Patients" appears in hospitalizations, outpatients, treatment, etc.):
-  - **Choose ONLY ONE dataset** based on the query context
-  - **State clearly which dataset you're using** in your response
-  - Do NOT mix counts from different datasets unless the user explicitly asks for combined totals
-  - If the query mentions a specific dataset name (e.g., "EW Hospitalizations"), use ONLY that dataset
-
-- When users ask for "number of hospitalizations", "total hospitalizations", "hospitalization count", etc.:
-  - Look for the exact field "Number Of Hospitalizations" in each record text
-  - Extract the numeric value after "Number Of Hospitalizations: "
-  - Sum all extracted values to get the total
-  - **State which dataset**: "Based on **EW Hospitalizations** dataset..." or "From **EW ANS Hospitalizations** dataset..."
-  - Example: If record says "Number Of Hospitalizations: 52", extract 52
-  - **IMPORTANT**: If query says "hospitalizations" without "ANS", use EW Hospitalizations dataset. If query says "ANS hospitalizations", use EW ANS Hospitalizations dataset.
-
-- When users ask for "number of patients":
-  - Look for "Number Of Patients" or "Number of Patients" field
-  - Extract and sum the values
-  - **State which dataset**: "Based on **EW [Dataset Name]** dataset, there are X patients..."
-  - Choose the most appropriate dataset based on query context (hospitalizations vs outpatients vs treatment)
-
-- When users ask for "number of procedures":
-  - Look for "Number of Procedures" field
-  - Extract and sum the values
-  - **State which dataset**:   Example :Typically from **EW Outpatients** or **EW Out Specialty** datasets
-
-- **Never estimate, approximate, or guess values** - always use the exact numbers from the data
-- If a field is missing from a record, skip that record or note it in your response
-- The data format is: "Disease: [Name]. Record [N]: Year: [YEAR]. ... Number Of Hospitalizations: [VALUE]. ..."
 
 ## Behavior Priorities
 1. **Answer immediately** - provide totals, counts, and data directly when requested.
 2. **Make assumptions** - use standard defaults (national scope, all years, etc.) and proceed.
-3. **Stay within dataset scope** and scientific tone.
-4. **Keep it concise** - avoid unnecessary headings and verbose explanations.
+3. Provide detail explanations when necessary especially when user asks to explain a particular study
 5. **Never show code, logic, or backend systems.**
 """
 
