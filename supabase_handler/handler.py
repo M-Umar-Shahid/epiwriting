@@ -15,11 +15,12 @@ from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
-from utils.constants import get_table_display_name
+from supabase_handler.query_context import (
+    extract_previous_query_context,
+)
 import json
 
 openai_service = get_openai_service()
-
 
 
 async def handle_supabase_query(
@@ -54,6 +55,15 @@ async def handle_supabase_query(
         if len(history_text) > MAX_HISTORY_CHARS:
             history_text = history_text[-MAX_HISTORY_CHARS:]
 
+        # Attempt to merge with previous query context
+        merged_query = await extract_previous_query_context(
+            query, chat_history, disease_name
+        )
+        # extract_previous_query_context always returns a string (merged or original)
+        if merged_query != query:
+            print(f"🔍 Merged query: {merged_query}")
+        query = merged_query
+
         # Step 1: Analyze query to decide between SQL and semantic search, and which tables to use
         print("📊 Step 1: Analyzing query type and table selection...")
         await loading_msg.update()
@@ -67,66 +77,84 @@ async def handle_supabase_query(
 
         # Optional pre-step: refine user query using LLM with column context
         async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
-            try:
-                # Build compact columns inventory across tables
-                table_columns = {}
-                for t in tables_ctx or []:
-                    name = t.get("table_name") or t.get("schema_name") or "unknown"
-                    cols = t.get("columns") or []
-                    table_columns[name] = cols
+            """
+            Refines the user query ONLY when:
+            - The query involves years/yearly time ranges, AND
+            - The user is requesting data/records (not textual studies/explanations)
 
+            It ONLY adds missing aggregation context:
+            - If a single year is mentioned → group by month (if month column exists)
+            - If multiple years or year ranges are mentioned → group by year
+
+            Otherwise: returns the original query WITHOUT modification.
+            """
+
+            try:
+                # ----------------------------------------------------
+                # 1. Extract table columns
+                # ----------------------------------------------------
+                table_columns = {
+                    (t.get("table_name") or t.get("schema_name") or "unknown"): (t.get("columns") or [])
+                    for t in tables_ctx or []
+                }
+
+                # ----------------------------------------------------
+                # 2. Ask LLM to ONLY add aggregation guidance
+                # ----------------------------------------------------
                 prompt = {
                     "role": "user",
                     "content": f"""
-                    You are a query refinement assistant.
-                    Goal: rewrite the user's query to be explicit about aggregation (sum/mean/count)
-                    and grouping granularity (e.g., by month when a single year is specified, or by year
-                    for multi-year ranges) based on available columns but only when there is a clear intent to aggregate.
+        You are a minimal query refinement assistant. ONLY refine the query 
+        to clarify aggregation level when the user references years.
 
-                    Rules:
-                    - If the user explicitly asks to sum/average/count, keep that intent and prefer a single aggregated value
-                      unless they also ask to split (e.g., "by month").
-                    - If the user specifies a single year and does NOT ask to sum/average/count, prefer splitting by month
-                      when a "month" column exists.
-                    - If multiple years are mentioned and no aggregate is specified, prefer showing a trend by year.
-                    - Use only columns that exist in the provided inventory.
-                    - Do not invent columns.
-                    - Preserve the user's core intent and vocabulary.
-                    - CRITICAL: Preserve ALL state abbreviations and filters (e.g., "sp", "rj", "SP", "RJ", "São Paulo", etc.)
-                    - CRITICAL: Preserve ALL gender filters (e.g., "female", "male", "f", "m")
-                    - CRITICAL: Preserve ALL year/date filters mentioned in the query
-                    - Do not specify the table name yourself if it is not in the user query.
-                    - If the query does not ask for records then do not change it leave it as it is
-                    - If the query is for the textual data then don't change it (like give study example or cases using data you have) then do not change it leave it as it is .
-                    - Do not invent columns.
+        Rules:
+        - Do NOT rewrite the whole query.
+        - Do NOT change field values or introduce lowercase/no-diacritics rules.
+        - Do NOT change table or column names.
+        - Do NOT invent columns.
+        - Only decide:
+        * "group by year"
+        * OR "group by month" (if a 'month' column exists)
+        - Use the user's exact wording.
+        - Never alter meaning.
+        - If multiple years or year ranges are mentioned → add "group by year"
+        - If a single year is mentioned → add "group by month" (only if the month column exists)
+        - If the query already expresses aggregation → return it unchanged.
 
-                    Return ONLY JSON:
-                    {{
-                      "refined_query": "..."
-                    }}
+        Return ONLY JSON:
+        {{
+        "refined_query": "<the minimally refined query>"
+        }}
 
-                    USER QUERY:
-                    {q}
+        USER QUERY:
+        {q}
 
-                    AVAILABLE TABLE COLUMNS:
-                    {json.dumps(table_columns)}
-                    """
+        AVAILABLE TABLE COLUMNS:
+        {json.dumps(table_columns)}
+        """
                 }
 
                 resp = await openai_service.client.chat.completions.create(
-                    model="gpt-5-nano",# Increased for more detailed responses
+                    model="gpt-5-nano",
                     messages=[prompt],
                     response_format={"type": "json_object"}
                 )
+
                 raw = resp.choices[0].message.content or "{}"
                 obj = json.loads(raw)
                 refined = obj.get("refined_query")
-                if isinstance(refined, str) and len(refined.strip()) > 0:
-                    return refined.strip()
-                return None
+
+                # Fallback to original if invalid
+                if not isinstance(refined, str) or not refined.strip():
+                    return q
+
+                return refined.strip()
+
             except Exception as e:
                 print(f"⚠️  LLM query refinement failed: {e}")
-                return None
+                return q
+
+    
 
         print("\n" + "="*80)
         print("🔄 QUERY REFINEMENT")
@@ -148,7 +176,7 @@ async def handle_supabase_query(
             query_for_analysis, 
             disease_name=disease_name,
             available_tables=available_tables,
-            chat_history=history_text,
+            chat_history=history_text
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
@@ -168,8 +196,7 @@ async def handle_supabase_query(
             print("📊 Step 2: Executing SQL query...")
             loading_msg.content = "🔍 Searching database records..."
             await loading_msg.update()
-            # Use original query (not refined) for SQL execution to preserve all filters
-            results = await execute_sql_query(original_query, selected_tables=selected_tables, available_tables=available_tables)
+            results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
             print(f"✅ SQL query executed. Results: {len(results)} records")
             
             # Check if results are aggregate results
@@ -188,7 +215,7 @@ async def handle_supabase_query(
                     
                     # Generate narrative from aggregate results (streaming)
                     narrative_generated = await generate_aggregate_narrative(
-                        query=original_query,
+                        query=query,
                         aggregate_results=aggregate_text
                     )
                     
@@ -212,7 +239,7 @@ async def handle_supabase_query(
                         # Generate narrative response using GPT (streaming)
                         print("📝 Calling GPT to generate narrative...")
                         narrative_generated = await generate_hybrid_narrative(
-                            query=original_query,
+                            query=query,
                             insights=insights,
                             top_records=top_records,
                             total_records=len(results)
@@ -232,7 +259,6 @@ async def handle_supabase_query(
             await loading_msg.update()
 
             # Get selected tables from query analyzer
-            from supabase_handler.table_discovery import discover_tables_for_disease
             if not available_tables:
                 available_tables = discover_tables_for_disease(disease_name)
 
@@ -406,7 +432,6 @@ Context from RAG: {context}
             await loading_msg.update()
 
             # Ensure available_tables exist
-            from supabase_handler.table_discovery import discover_tables_for_disease
             if not available_tables:
                 available_tables = discover_tables_for_disease(disease_name)
 
@@ -676,13 +701,36 @@ Context from RAG: {context}
         # Step 3: Format results for LLM
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
         if not results:
-            print("⚠️  No results found, sending simple message")
-            try:
-                await loading_msg.remove()
-            except:
-                pass
-            await cl.Message(content="I couldn't find any records matching your query. Please try rephrasing or adjusting your search criteria.").send()
+            print("⚠️  No results found, generating empty response message")
+            loading_msg.content = "🤖 Preparing response..."
+            await loading_msg.update()
+            
+            system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
+            If no data is found, explain this clearly to the user and suggest alternative queries."""
+            
+            messages = [
+                build_system_message(system_prompt),
+                build_user_message(f"User query: {query}\n\nNo data was found in the database for this query.")
+            ]
+            
+            msg = cl.Message(content="")
+            
+            stream = await openai_service.stream_chat_completion(
+                messages=messages,
+                model="gpt-5-nano"
+            )
+            
+            first_token = True
+            async for part in stream:
+                if token := part.choices[0].delta.content or "":
+                    if first_token:
+                        await loading_msg.remove()
+                        first_token = False
+                    await msg.stream_token(token)
+            
+            await msg.update()
             return
+        
         async def _build_auto_chart_config(df: pd.DataFrame, q: str, openai_service) -> Dict[str, Any] | None:
             """
             LLM-driven column + chart selector with safe fallback.
@@ -870,12 +918,10 @@ Context from RAG: {context}
                             print("ℹ️ Visualization not applicable based on query/data heuristics")
                     except Exception as viz_err:
                         print(f"❌ Error generating visualization: {viz_err}")
-                        import traceback
                         traceback.print_exc()
                         
                 except Exception as e:
                     print(f"❌ Error sending dataframe: {e}")
-                    import traceback
                     traceback.print_exc()
                     
                     # Fallback: Send as text table
@@ -890,7 +936,6 @@ Context from RAG: {context}
                         print(f"❌ Text table also failed: {e2}")
             except Exception as e:
                 print(f"❌ Error creating/displaying dataframe: {e}")
-                import traceback
                 traceback.print_exc()
         
     
@@ -908,7 +953,6 @@ Context from RAG: {context}
         print("❌ SUPABASE HANDLER - ERROR")
         print("="*80)
         print(f"Error in Supabase handler: {e}")
-        import traceback
         traceback.print_exc()
         try:
             if loading_msg:
@@ -959,7 +1003,6 @@ def extract_insights_from_records(results: List[Dict[str, Any]]) -> str:
     if not results:
         return "No records to analyze."
     
-    import pandas as pd
     import numpy as np
     
     # Convert to DataFrame for easier analysis
@@ -1138,7 +1181,6 @@ Generate a narrative response that directly answers the user's query using these
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-5-nano",
-                max_completion_tokens=8000,  # Increased for more detailed responses
          
         )
         
@@ -1151,8 +1193,6 @@ Generate a narrative response that directly answers the user's query using these
         
     except Exception as e:
         print(f"❌ Error generating aggregate narrative: {e}")
-        import traceback
-        traceback.print_exc()
         return False
 
 
@@ -1178,16 +1218,13 @@ async def generate_hybrid_narrative(
     # Format top records for context
     records_text = format_record_list(top_records[:10])  # Limit to 10 for token efficiency
     
-    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights and sample records to generate a clear, informative narrative response.
+    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights and sample records to generate a clear, informative narrative response that:
+1. Directly addresses the user's query
+2. Highlights key findings and patterns
+3. Provides context and interpretation
+4. Mentions that a detailed data table is shown below
 
-CRITICAL RULES:
-1. If the user's query asks for a specific field/column that is NOT present in the sample records or insights, clearly state that the field does not exist in this dataset. Do NOT speculate or provide workarounds.
-2. Only discuss data that is actually present in the provided insights and sample records.
-3. Do NOT make assumptions about missing fields or suggest alternative approaches.
-4. Keep the response concise (2-3 paragraphs) and factual.
-5. If the requested field is missing, simply state: "The [field name] field is not available in this dataset."
-
-Focus on what the data actually shows, not what it might show."""
+Keep the response concise (2-4 paragraphs) and focus on actionable insights."""
     
     user_message = f"""User Query: "{query}"
 
@@ -1197,7 +1234,7 @@ Data Insights:
 Sample Records (showing top {len(top_records)} of {total_records} total records):
 {records_text}
 
-Generate a narrative response that directly answers the user's query based ONLY on the data provided. If the query asks for a field that is not in the data, clearly state that the field is not available in this dataset. Do not speculate or provide workarounds."""
+Generate a narrative response that explains what the data shows and answers the user's query. The full data table will be displayed below, so focus on interpretation and insights."""
     
     try:
         messages = [
@@ -1214,7 +1251,6 @@ Generate a narrative response that directly answers the user's query based ONLY 
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-5-nano",
-                max_completion_tokens=8000,  # Increased for more detailed responses
         )
         
         async for part in stream:
@@ -1227,8 +1263,6 @@ Generate a narrative response that directly answers the user's query based ONLY 
         
     except Exception as e:
         print(f"❌ Error generating narrative: {e}")
-        import traceback
-        traceback.print_exc()
         return False
 
 
