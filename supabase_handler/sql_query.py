@@ -447,13 +447,13 @@ Examples (assuming current year is {current_year}):
             # Check if user wants all records or if there's a specific limit in the query
             limit = filters.get("limit")
             use_pagination = False
-            if limit is not None and isinstance(limit, int) and limit > 0 and limit <= 1000:
-                # User specified a reasonable limit that fits in one request
+            if limit is not None and isinstance(limit, int) and limit > 0 and limit <= 5000:
+                # User specified a reasonable limit that fits in one request (Supabase supports up to 10k rows)
                 query = query.limit(limit)
                 query_params["limit"] = limit
                 print(f"  Limit: {limit} (user specified)")
-            elif limit is not None and isinstance(limit, int) and limit > 1000:
-                # User specified a limit > 1000, need pagination
+            elif limit is not None and isinstance(limit, int) and limit > 5000:
+                # User specified a limit > 10000, need pagination
                 query_params["limit"] = f"{limit} (will use pagination)"
                 use_pagination = True
                 print(f"  Limit: {limit} (user specified, will use pagination)")
@@ -466,9 +466,9 @@ Examples (assuming current year is {current_year}):
             
             # Execute query with pagination if needed
             if use_pagination:
-                # Supabase PostgREST has a default max limit of 1000 records per request
-                # We need to paginate to get all records
-                BATCH_SIZE = 1000
+                # Supabase PostgREST now supports up to 10000 records per request
+                # We use pagination for queries that exceed this limit
+                BATCH_SIZE = 5000
                 MAX_RECORDS = 40000  # Maximum total records to fetch
                 results = []
                 offset = 0
@@ -549,7 +549,7 @@ Examples (assuming current year is {current_year}):
                     offset += current_batch_size
                 
             else:
-                # Single query execution (limit <= 1000)
+                # Single query execution (limit <= 10000)
                 response = query.execute()
                 results = response.data if response.data else []
             
