@@ -12,7 +12,8 @@ from supabase_handler.table_discovery import discover_tables_for_disease
 async def analyze_query_type(
     query: str, 
     disease_name: str = "",
-    available_tables: Optional[List[Dict[str, Any]]] = None
+    available_tables: Optional[List[Dict[str, Any]]] = None,
+    chat_history: str = ""
 ) -> tuple[Literal["sql", "semantic_text"], List[str], bool, str | None]:
     """
     Use GPT to analyze query and decide between SQL query or semantic search, and which tables to query
@@ -21,6 +22,7 @@ async def analyze_query_type(
         query: User's query text
         disease_name: Disease name from chat profile (e.g., "Crohn's Disease")
         available_tables: Optional list of available tables. If None, will discover them.
+        chat_history: Previous conversation history (formatted as string) for context
         
     Returns:
         Tuple of (query_type, selected_tables, needs_visualization, column_error_reasoning):
@@ -159,11 +161,29 @@ async def analyze_query_type(
     
     tables_section = "\n".join(table_info_sections) if table_info_sections else "No tables available."
     
+    # Add conversation history section if available
+    history_section = ""
+    if chat_history and len(chat_history.strip()) > 0:
+        history_section = f"""
+CONVERSATION HISTORY:
+{chat_history}
+
+---
+IMPORTANT: Use the conversation history to understand the context of the current query.
+- If the current query is a follow-up (e.g., "yes please", "show me", "more details"), 
+  interpret it based on the previous conversation context.
+- If the previous message was asking for examples or offering to show something, 
+  a response like "yes please" should be treated as accepting that offer, not as a generic SQL query.
+- Consider the intent from the conversation flow, not just the literal words of the current query.
+- However, if the current query is standalone and clear, use it directly without relying heavily on history.
+
+"""
+    
     prompt = f"""Analyze the following user query and determine:
 1. The best query method (SQL vs semantic search)
 2. Which table(s) to query from
 
-CURRENT DATE CONTEXT:
+{history_section}CURRENT DATE CONTEXT:
 - Current date: {current_date.strftime('%Y-%m-%d')}
 - Current year: {current_year}
 - When user says "last year" or "last years", calculate from current year backwards
