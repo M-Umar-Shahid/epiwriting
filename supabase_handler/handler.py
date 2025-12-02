@@ -107,6 +107,7 @@ async def handle_supabase_query(
 
                 resp = await openai_service.client.chat.completions.create(
                     model="gpt-5-nano",
+                max_completion_tokens=8000,  # Increased for more detailed responses
                     messages=[prompt],
                     response_format={"type": "json_object"}
                 )
@@ -128,7 +129,8 @@ async def handle_supabase_query(
         query_type, selected_tables, needs_visualization, column_error_reasoning = await analyze_query_type(
             query, 
             disease_name=disease_name,
-            available_tables=available_tables
+            available_tables=available_tables,
+            chat_history=history_text
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
@@ -217,20 +219,15 @@ async def handle_supabase_query(
 
             results = await execute_semantic_search(
                 query, 
-                top_k=1000,
+                top_k=500,
                 return_text=True,
                 text_column="text_representation",
                 selected_tables=selected_tables,
-                available_tables=available_tables
+                available_tables=available_tables,
             )
 
-            # If nothing found — fallback
-            from anthropic import Anthropic
-            import os
-
-            # claude_client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-            
-
+           
+        
             # Step 2: If no text was found, fallback to a generic explanation
             if not results:
                 loading_msg.content = "💭 No text found, generating helpful explanation..."
@@ -241,7 +238,8 @@ async def handle_supabase_query(
 
                 stream = await openai_service.stream_chat_completion(
                     messages=messages,
-                    model="gpt-4o",
+                    model="gpt-5-nano",
+                max_completion_tokens=8000,  # Increased for more detailed responses
                     temperature=0.2,
                 
                 )
@@ -257,47 +255,24 @@ async def handle_supabase_query(
                 await loading_msg.remove()
                 return
 
-                # with claude_client.messages.stream(
-                #     max_tokens=2000,
-                #     temperature=0.2,
-                #     messages=[{"role": "user", "content": user_prompt}],
-                #     model="claude-sonnet-4-5",
-                # ) as stream:
-
-                #     for text in stream.text_stream:
-                #         if text:
-                #             await msg.stream_token(text)
-
-                # await msg.update()
-                # await loading_msg.remove()
-                # return
-
-
-            # Step 3: Generate AI-written answer using the text context
-            loading_msg.content = "🧠 Summarizing context..."
+        
+            loading_msg.content = "Finalizing response..."
             await loading_msg.update()
 
-            # Use the capped history_text computed earlier
-            # (Avoid reformatting and exceeding model context limits)
-            # history_text already contains recent messages and is char-capped
             
             # Get current date for context
             from datetime import datetime
             current_date = datetime.now()
             current_year = current_date.year
-            
-            # Extract context from results (capped to avoid oversized prompts)
-            MAX_CONTEXT_RECORDS = 25
-            MAX_CONTEXT_CHARS = 20000
+       
+    
             if results:
                 texts = []
-                for r in results[:MAX_CONTEXT_RECORDS]:
+                for r in results:
                     t = r.get("text") if isinstance(r, dict) else None
                     if t:
                         texts.append(t)
                 context = "\n\n".join(texts)
-                if len(context) > MAX_CONTEXT_CHARS:
-                    context = context[:MAX_CONTEXT_CHARS] + "\n\n..."
             else:
                 context = "No context was found in the database."
             
@@ -327,14 +302,53 @@ Chat history:
 
 Current user query: {query}
 
-Context from RAG:
-**IMPORTANT: The following records are provided FOR CONTEXT ONLY, display them if the query demands it else dont.**
 - **Available Datasets**: The following datasets are available for Crohn's Disease:
 {datasets_text}
-- **Disease**: Crohn's disease
-- **Purpose**: Use these records to understand patterns, trends, and data structure to inform your response
 
-{context}
+Context from RAG: {context}
+**IMPORTANT: The following records are provided FOR CONTEXT from the datasets listed above, use them if the query demands it else dont.**
+- **Disease**: Crohn's disease. Only answer from this disease only
+
+## RESPONSE DETAIL REQUIREMENTS - CRITICAL:
+
+**QUERY TYPE DISTINCTION:**
+
+1. **General Explanation Queries** (e.g., "explain this procedure", "what is X", "tell me about Y", "explain me about"):
+   - **CRITICAL: These are NOT study queries - provide simple, practical, informative explanations**
+   - **Structure with clear sections:**
+     - Use headings (##) for major sections: "What it is", "How it is used", "Why it matters"
+     - Use emojis (✅, 🧴, 🔧, 🎯, 💡) for visual appeal and section identification
+     - Break down components with numbered/bulleted lists when relevant
+     - Include step-by-step explanations when applicable (e.g., "How the procedure is usually performed")
+   - **Content to include:**
+     - Plain language explanation of what the procedure/concept is
+     - How it's used in practice (with practical details)
+     - Why it matters in Crohn's disease context
+     - Practical examples and real-world applications
+     - Brief mention of how it appears in datasets (not detailed analysis)
+   - **CRITICAL - DO NOT include:**
+     - ❌ PICOT framework
+     - ❌ Study design or methodology
+     - ❌ "PICOT-ready" or "study concept" language
+     - ❌ NICE/EMA methodology references
+     - ❌ Research protocol language
+     - ❌ Offers to "draft a study" or "create a PICOT"
+     - ❌ Academic or research-oriented language
+   - **Tone:** Accessible, practical, informative - explain like you're helping someone understand the procedure for practical use, not for research design
+
+2. **Study/Analysis Queries** (e.g., "design a study", "create a PICOT", "study protocol", "explain study number X", "analysis plan"):
+   - Include full PICOT framework with **bold** labels: **Objective**, **PICOT**, **Design/Analysis**
+   - Provide extensive detail including methodology, expected outcomes, limitations
+   - Include NICE/EMA relevance and real-world evidence context
+   - Use structured format appropriate for research protocols
+
+**GENERAL RULES:**
+- **ALWAYS provide comprehensive, detailed responses** especially when user asks to "explain" or requests "more details"
+- **Do NOT be brief or concise** unless the user explicitly asks for a short answer
+- Use the provided context extensively to enrich your response with specific details and examples
+- For general explanations: aim for 3-5 well-structured paragraphs with clear sections
+- For study explanations: aim for 5-8 paragraphs with full PICOT framework
+
 """
 
             messages = [
@@ -345,18 +359,12 @@ Context from RAG:
             msg = cl.Message(content="")
             await msg.send()
 
-            # Define user_prompt for the Claude streaming call (was previously undefined)
-            user_prompt = f"""
-            You are a helpful assistant.
-            User query: {query}
-
-            Context:
-            {context}
-            """
+    
 
             stream = await openai_service.stream_chat_completion(
                 messages=messages,
-                model="gpt-4o",
+                model="gpt-5-nano",
+                max_completion_tokens=8000,  # Increased for more detailed responses
                 temperature=0.2,
             )
             
@@ -371,20 +379,7 @@ Context from RAG:
             await loading_msg.remove()
             return
 
-            # with claude_client.messages.stream(
-            #     max_tokens=2000,
-            #     temperature=0.2,
-            #     messages=[{"role": "user", "content": user_prompt}],
-            #     model="claude-sonnet-4-5",
-            # ) as stream:
-
-            #     for text in stream.text_stream:
-            #         if text:
-            #             await msg.stream_token(text)
-
-            # await msg.update()
-            # await loading_msg.remove()
-            # return
+          
 
         elif query_type == "semantic_records":
             print("🧠 Step 2: Executing semantic RECORD search...")
@@ -399,10 +394,10 @@ Context from RAG:
             # Run semantic search to retrieve records (not just text)
             results = await execute_semantic_search(
                 query,
-                top_k=1000,
+                top_k=500,
                 return_text=False,
                 selected_tables=selected_tables,
-                available_tables=available_tables
+                available_tables=available_tables,
             )
 
             print(f"✅ Semantic record search executed. Results: {len(results)} records")
@@ -1147,6 +1142,7 @@ Generate a narrative response that directly answers the user's query using these
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-5-nano",
+                max_completion_tokens=8000,  # Increased for more detailed responses
          
         )
         
@@ -1219,6 +1215,7 @@ Generate a narrative response that explains what the data shows and answers the 
         stream = await openai_service.stream_chat_completion(
             messages=messages,
             model="gpt-5-nano",
+                max_completion_tokens=8000,  # Increased for more detailed responses
         )
         
         async for part in stream:
