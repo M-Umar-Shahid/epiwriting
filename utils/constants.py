@@ -31,3 +31,6 @@ WELCOME_MESSAGE = (
     "Deseja que eu mostre alguns exemplos de análises que podemos fazer juntos?"
 )
 
+
+
+
