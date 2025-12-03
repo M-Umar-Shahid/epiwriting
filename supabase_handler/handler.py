@@ -40,7 +40,7 @@ async def handle_supabase_query(
     """
     try:
         if loading_msg is None:
-            loading_msg = cl.Message(content="🤖 Analyzing your question...")
+            loading_msg = cl.Message(content="Analyzing your question...")
             await loading_msg.send()
             print("✅ Created loading message")
         
@@ -173,7 +173,7 @@ async def handle_supabase_query(
         # Step 2: Execute appropriate query
         if query_type == "sql":
             print("📊 Step 2: Executing SQL query...")
-            loading_msg.content = "🔍 Searching database records..."
+            loading_msg.content = "Processing your request..."
             await loading_msg.update()
             results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
             print(f"✅ SQL query executed. Results: {len(results)} records")
@@ -186,7 +186,7 @@ async def handle_supabase_query(
                 if is_aggregate:
                     # Handle aggregate results - send to GPT with query
                     print("📊 Step 2.5: Processing aggregate results...")
-                    loading_msg.content = "🤖 Generating insights from data..."
+                    loading_msg.content = "Thinking..."
                     await loading_msg.update()
                     
                     # Format aggregate results for GPT
@@ -203,7 +203,7 @@ async def handle_supabase_query(
                 else:
                     # Regular results - extract insights and generate narrative
                     print("🧠 Step 2.5: Generating hybrid response (summary + narrative)...")
-                    loading_msg.content = "🤖 Analyzing patterns and generating insights..."
+                    loading_msg.content = "Analyzing patterns and generating insights..."
                     await loading_msg.update()
                     
                     try:
@@ -234,7 +234,7 @@ async def handle_supabase_query(
                         traceback.print_exc()
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
-            loading_msg.content = "🔍 Gathering relevant context..."
+            loading_msg.content = "Gathering relevant information..."
             await loading_msg.update()
 
             # Get selected tables from query analyzer
@@ -258,7 +258,7 @@ async def handle_supabase_query(
 
             # Step 2: If no text was found, fallback to a generic explanation
             if not results:
-                loading_msg.content = "💭 No text found, generating helpful explanation..."
+                loading_msg.content = "No information found, generating helpful explanation..."
                 await loading_msg.update()
 
                 msg = cl.Message(content="")
@@ -306,7 +306,7 @@ async def handle_supabase_query(
 
 
             # Step 3: Generate AI-written answer using the text context
-            loading_msg.content = "🧠 Summarizing context..."
+            loading_msg.content = "Summarizing information..."
             await loading_msg.update()
 
             # Use the capped history_text computed earlier
@@ -420,7 +420,7 @@ Context from RAG:
 
         elif query_type == "semantic_records":
             print("🧠 Step 2: Executing semantic RECORD search...")
-            loading_msg.content = "🔍 Searching similar procedures in the database..."
+            loading_msg.content = "Searching similar procedures in the database..."
             await loading_msg.update()
 
             # Ensure available_tables exist
@@ -695,7 +695,7 @@ Context from RAG:
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
         if not results:
             print("⚠️  No results found, generating empty response message")
-            loading_msg.content = "🤖 Preparing response..."
+            loading_msg.content = "Preparing response for your query..."
             await loading_msg.update()
             
             system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
@@ -884,8 +884,13 @@ Context from RAG:
                     await dataframe_msg.send()
 
                     # Attempt visualization only if applicable and needed
+                    visualisation_loading_msg = None
                     try:
                         if needs_visualization:
+                            # Create loading message for visualization
+                            visualisation_loading_msg = cl.Message(content="Generating figure...")
+                            await visualisation_loading_msg.send()
+                            
                             # Use chart_df if prepared during semantic_records, else fall back to full df
                             df_for_chart = None
                             try:
@@ -893,23 +898,46 @@ Context from RAG:
                             except Exception:
                                 df_for_chart = df
 
+                            # Update loading message
+                            visualisation_loading_msg.content = "Analyzing data for figure configuration..."
+                            await visualisation_loading_msg.update()
+
                             # Ensure OpenAI client is available and await async chart builder
                             chart_config = await _build_auto_chart_config(df_for_chart, query, openai_service)
+                            
                             if chart_config:
+                                # Update loading message
+                                visualisation_loading_msg.content = "Creating figure..."
+                                await visualisation_loading_msg.update()
+                                
                                 fig = create_chart(chart_config)
                                 if fig:
+                                    # Remove loading message before sending chart
+                                    await visualisation_loading_msg.remove()
+                                    visualisation_loading_msg = None
+                                    
                                     await cl.Message(
                                         content=f"**{chart_config.get('title','Chart')}**",
                                         elements=[cl.Plotly(name="chart", figure=fig)]
                                     ).send()
                                     print("✅ Visualization generated and displayed")
                                 else:
+                                    await visualisation_loading_msg.remove()
+                                    visualisation_loading_msg = None
                                     print("⚠️ Chart figure creation returned None")
                             else:
+                                await visualisation_loading_msg.remove()
+                                visualisation_loading_msg = None
                                 print("ℹ️ No viable chart configuration for current data")
                         else:
                             print("ℹ️ Visualization not applicable based on query/data heuristics")
                     except Exception as viz_err:
+                        # Remove loading message on error
+                        if visualisation_loading_msg:
+                            try:
+                                await visualisation_loading_msg.remove()
+                            except:
+                                pass
                         print(f"❌ Error generating visualization: {viz_err}")
                         import traceback
                         traceback.print_exc()
