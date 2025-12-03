@@ -12,8 +12,9 @@ from supabase_handler.table_discovery import discover_tables_for_disease
 async def analyze_query_type(
     query: str, 
     disease_name: str = "",
-    available_tables: Optional[List[Dict[str, Any]]] = None
-) -> tuple[Literal["sql", "semantic_text", "semantic_records"], List[str], bool]:
+    available_tables: Optional[List[Dict[str, Any]]] = None,
+    chat_history: str = ""
+) -> tuple[Literal["sql", "semantic_text"], List[str], bool, str | None]:
     """
     Use GPT to analyze query and decide between SQL query or semantic search, and which tables to query
     
@@ -21,11 +22,14 @@ async def analyze_query_type(
         query: User's query text
         disease_name: Disease name from chat profile (e.g., "Crohn's Disease")
         available_tables: Optional list of available tables. If None, will discover them.
+        chat_history: Previous conversation history (formatted as string) for context
         
     Returns:
-        Tuple of (query_type, selected_tables):
+        Tuple of (query_type, selected_tables, needs_visualization, column_error_reasoning):
         - query_type: "sql" for structured queries, "semantic" for conceptual queries
         - selected_tables: List of table names to query (e.g., ["crohns_hospitalizations"])
+        - needs_visualization: Whether visualization is needed
+        - column_error_reasoning: If reasoning indicates column doesn't exist, returns the reasoning message, else None
     """
     print("\n" + "-"*80)
     print("🔍 QUERY ANALYZER - START")
@@ -44,11 +48,63 @@ async def analyze_query_type(
         print("    - Disease name doesn't match any table patterns")
         print("    - Tables haven't been created yet")
         print("-"*80 + "\n")
-        return "sql", [], False
+        return "sql", [], False, None
     
     print(f"  Available tables ({len(available_tables)}):")
     for table in available_tables:
         print(f"    - {table['table_name']} ({table['schema_name']})")
+
+    # CRITICAL: Pre-validate if user specified a specific dataset and column doesn't exist
+    query_lower = query.lower()
+    table_keywords = {
+        "outspecialty": "crohns_out_specialty",
+        "out specialty": "crohns_out_specialty",
+        "out_specialty": "crohns_out_specialty",
+        "hospitalizations": "crohns_hospitalizations",
+        "ans hospitalizations": "crohns_ans_hospitalizations",
+        "ans_hospitalizations": "crohns_ans_hospitalizations",
+        "outpatients": "crohns_outpatients",
+        "drug distribution": "crohns_outpatients_drug_distribution",
+        "outpatients_drug_distribution": "crohns_outpatients_drug_distribution"
+    }
+    
+    # Check if user mentioned a specific table
+    specified_table = None
+    for keyword, table_name in table_keywords.items():
+        if keyword in query_lower:
+            specified_table = table_name
+            break
+    
+    # If user specified a table, extract requested column and validate
+    if specified_table:
+        # Extract column from query
+        column_keywords = {
+            "deaths": "deaths", "death": "deaths",
+            "patients": "patients", "patient": "patients",
+            "hospitalizations": "hospitalizations", "hospitalization": "hospitalizations",
+            "readmissions": "readmissions", "readmission": "readmissions",
+            "procedures": "procedures", "procedure": "procedures"
+        }
+        
+        requested_column = None
+        for keyword, col_name in column_keywords.items():
+            if keyword in query_lower:
+                requested_column = col_name
+                break
+        
+        if requested_column:
+            # Check if column exists in specified table
+            specified_table_info = next((t for t in available_tables if t.get("table_name") == specified_table), None)
+            if specified_table_info:
+                columns = specified_table_info.get("columns", [])
+                columns_lower = [c.lower() for c in columns]
+                
+                if requested_column.lower() not in columns_lower:
+                    # Column doesn't exist - return error immediately
+                    error_message = f"The requested dataset does not contain the field: **{requested_column}**."
+                    print(f"❌ Pre-validation failed: {error_message}")
+                    print("-"*80 + "\n")
+                    return "sql", [specified_table], False, error_message
 
     openai_service = get_openai_service()
 
@@ -60,47 +116,66 @@ async def analyze_query_type(
 
     print("  OpenAI service available, calling GPT for analysis...")
 
-    # Deterministic fast-path: procedure-driven queries should use semantic similarity on records
-    q_lower = query.lower()
-    mentions_outpatient = any(k in q_lower for k in ["outpatient", "outpatients"])
-    mentions_procedure = any(k in q_lower for k in ["procedure", "procedures", "radiography", "x-ray", "tomography", "endoscopy", "ultrasound"]) or \
-        (":" in q_lower and len(q_lower.split(":")[-1].strip()) > 0)
+    # COMMENTED OUT: Deterministic fast-path: procedure-driven queries should use semantic similarity on records
+    # q_lower = query.lower()
+    # mentions_outpatient = any(k in q_lower for k in ["outpatient", "outpatients"])
+    # mentions_procedure = any(k in q_lower for k in ["procedure", "procedures", "radiography", "x-ray", "tomography", "endoscopy", "ultrasound"]) or \
+    #     (":" in q_lower and len(q_lower.split(":")[-1].strip()) > 0)
 
     # Visualization intent heuristics
-    viz_intent = any(k in q_lower for k in ["chart", "graph", "plot", "trend", "year by year", "over time"])
+    viz_intent = any(k in query.lower() for k in ["chart", "graph", "plot", "trend", "year by year", "over time"])
 
-    if mentions_procedure:
-        # Prefer outpatients if requested, else include relevant tables that carry procedure embeddings
-        available_table_names = [t["table_name"] for t in available_tables]
-        candidates = []
-        if mentions_outpatient and "crohns_outpatients" in available_table_names:
-            candidates = ["crohns_outpatients"]
-        else:
-            # Fall back to any tables that likely have procedure embeddings
-            for name in ["crohns_outpatients", "crohns_hospitalizations"]:
-                if name in available_table_names:
-                    candidates.append(name)
+    # COMMENTED OUT: semantic_records fast-path logic
+    # if mentions_procedure:
+    #     # Prefer outpatients if requested, else include relevant tables that carry procedure embeddings
+    #     available_table_names = [t["table_name"] for t in available_tables]
+    #     candidates = []
+    #     if mentions_outpatient and "crohns_outpatients" in available_table_names:
+    #         candidates = ["crohns_outpatients"]
+    #     else:
+    #         # Fall back to any tables that likely have procedure embeddings
+    #         for name in ["crohns_outpatients", "crohns_hospitalizations"]:
+    #             if name in available_table_names:
+    #                 candidates.append(name)
 
-        if candidates:
-            print("  ✅ Fast-path: Using semantic_records due to procedure intent")
-            return "semantic_records", candidates, viz_intent
+    #     if candidates:
+    #         print("  ✅ Fast-path: Using semantic_records due to procedure intent")
+    #         return "semantic_records", candidates, viz_intent
     
     # Get current date for context
     current_date = datetime.now()
     current_year = current_date.year
     
-    # Build table descriptions section
-    table_descriptions = []
+    # Build table information section (without columns)
+    table_info_sections = []
     for table in available_tables:
-        table_descriptions.append(f"- **{table['table_name']}**: {table['description']}")
+        table_info_sections.append(f"- **{table['table_name']}**")
     
-    tables_section = "\n".join(table_descriptions) if table_descriptions else "No tables available."
+    tables_section = "\n".join(table_info_sections) if table_info_sections else "No tables available."
+    
+    # Add conversation history section if available
+    history_section = ""
+    if chat_history and len(chat_history.strip()) > 0:
+        history_section = f"""
+CONVERSATION HISTORY:
+{chat_history}
+
+---
+IMPORTANT: Use the conversation history to understand the context of the current query.
+- If the current query is a follow-up (e.g., "yes please", "show me", "more details"), 
+  interpret it based on the previous conversation context.
+- If the previous message was asking for examples or offering to show something, 
+  a response like "yes please" should be treated as accepting that offer, not as a generic SQL query.
+- Consider the intent from the conversation flow, not just the literal words of the current query.
+- However, if the current query is standalone and clear, use it directly without relying heavily on history.
+
+"""
     
     prompt = f"""Analyze the following user query and determine:
 1. The best query method (SQL vs semantic search)
 2. Which table(s) to query from
 
-CURRENT DATE CONTEXT:
+{history_section}CURRENT DATE CONTEXT:
 - Current date: {current_date.strftime('%Y-%m-%d')}
 - Current year: {current_year}
 - When user says "last year" or "last years", calculate from current year backwards
@@ -113,10 +188,13 @@ AVAILABLE TABLES:
 
 CRITICAL TABLE SELECTION RULES:
 
-1. **When user mentions a SPECIFIC dataset name** (e.g., "EW Hospitalizations", "EW Treatment", "EW Outpatients", "EW ANS Hospitalizations"):
+1. **When user mentions a SPECIFIC dataset name** (e.g., "EW Hospitalizations", "EW Treatment", "EW Outpatients", "EW ANS Hospitalizations", "outspecialty", "out specialty"):
    - Target ONLY that specific table
    - Do NOT include other similar tables
+   - Do NOT switch to a different table even if the requested column doesn't exist in the specified table
+   - If the requested column doesn't exist in the specified table, indicate this in your reasoning
    - Example: "show me EW Hospitalizations data" → target ONLY "hospitalizations" table, NOT "ans_hospitalizations"
+   - Example: "deaths from outspecialty" → target ONLY "crohns_out_specialty" table, even if "deaths" doesn't exist there
 
 2. **When query asks for COUNT VALUES** (e.g., "number of patients", "number of hospitalizations", "total procedures"):
    - If multiple tables have the same column name (e.g., "patients" exists in multiple tables):
@@ -228,7 +306,7 @@ Return ONLY JSON like:
             print("  ✅ Received response from OpenAI")
         except asyncio.TimeoutError:
             print("  ⚠️  OpenAI request timed out after 30 seconds, defaulting to SQL")
-            return "sql"
+            return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False, None
         
         # --- Parse LLM Response ---
         raw_json = response.choices[0].message.content
@@ -237,10 +315,10 @@ Return ONLY JSON like:
         query_type = result.get("query_type", "sql").lower()
         needs_visualisation = bool(result.get("needs_visualisation", False))
         
-        if query_type not in ["sql" , "semantic_text", "semantic_records"]:
+        if query_type not in ["sql", "semantic_text"]:
             print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
             print("-"*80 + "\n")
-            return "sql", [t["table_name"] for t in available_tables], False
+            return "sql", [t["table_name"] for t in available_tables], False, None
         
         # Get selected tables
         selected_tables_raw = result.get("selected_tables", [])
@@ -260,8 +338,127 @@ Return ONLY JSON like:
         print(f"✅ Query type: {query_type}")
         print(f"   Selected tables: {selected_tables}")
         print(f"   Reasoning: {reasoning}")
+        
+        # CRITICAL: Post-GPT validation - check if requested column exists in selected tables
+        query_lower = query.lower()
+        column_keywords = {
+            "deaths": "deaths", "death": "deaths",
+            "patients": "patients", "patient": "patients",
+            "hospitalizations": "hospitalizations", "hospitalization": "hospitalizations",
+            "readmissions": "readmissions", "readmission": "readmissions",
+            "procedures": "procedures", "procedure": "procedures"
+        }
+        
+        requested_column = None
+        for keyword, col_name in column_keywords.items():
+            if keyword in query_lower:
+                requested_column = col_name
+                print(f"🔍 Post-validation: Found column keyword '{keyword}' -> '{col_name}' in query")
+                break
+        
+        if requested_column:
+            print(f"🔍 Post-validation: Checking if '{requested_column}' exists in selected tables: {selected_tables}")
+            print(f"🔍 Post-validation: Available tables count: {len(available_tables) if available_tables else 0}")
+            # Check if column exists in ANY of the selected tables
+            column_exists = False
+            for table_name in selected_tables:
+                table_info = next((t for t in available_tables if t.get("table_name") == table_name), None)
+                if table_info:
+                    columns = table_info.get("columns", [])
+                    if not columns:
+                        print(f"  ⚠️  Table '{table_name}' has NO columns list - cannot validate!")
+                        continue
+                    columns_lower = [c.lower() for c in columns]
+                    print(f"  📋 Table '{table_name}' has {len(columns)} columns: {columns_lower[:10]}...")  # Show first 10
+                    if requested_column.lower() in columns_lower:
+                        column_exists = True
+                        print(f"  ✅ Column '{requested_column}' found in '{table_name}'")
+                        break
+                    else:
+                        print(f"  ❌ Column '{requested_column}' NOT found in '{table_name}'")
+                else:
+                    print(f"  ⚠️  Table '{table_name}' not found in available_tables!")
+            
+            if not column_exists:
+                # Column doesn't exist in any selected table - return error
+                error_message = f"The requested dataset does not contain the field: **{requested_column}**."
+                print(f"❌ Post-validation failed: {error_message}")
+                print("-"*80 + "\n")
+                return query_type, selected_tables, needs_visualisation, error_message
+        else:
+            print(f"🔍 Post-validation: No column keywords found in query: '{query_lower}'")
+        
         print("-"*80 + "\n")
-        return query_type, selected_tables,needs_visualisation
+        
+        # CRITICAL: If user specified a specific dataset/table, validate column exists BEFORE allowing table switch
+        original_query_lower = query.lower()
+        specified_table = None
+        
+        # Check if user mentioned a specific dataset
+        table_keywords = {
+            "outspecialty": "crohns_out_specialty",
+            "out specialty": "crohns_out_specialty",
+            "out_specialty": "crohns_out_specialty",
+            "hospitalizations": "crohns_hospitalizations",
+            "ans hospitalizations": "crohns_ans_hospitalizations",
+            "ans_hospitalizations": "crohns_ans_hospitalizations",
+            "outpatients": "crohns_outpatients",
+            "drug distribution": "crohns_outpatients_drug_distribution",
+            "outpatients_drug_distribution": "crohns_outpatients_drug_distribution"
+        }
+        
+        for keyword, table_name in table_keywords.items():
+            if keyword in original_query_lower:
+                specified_table = table_name
+                break
+        
+        # If user specified a table, check if selected_tables matches
+        if specified_table and specified_table not in selected_tables:
+            # User specified a table but system switched to different table
+            # Extract requested column from query
+            column_keywords = ["deaths", "death", "patients", "patient", "hospitalizations", "hospitalization", 
+                             "readmissions", "readmission", "procedures", "procedure"]
+            requested_column = None
+            for col_keyword in column_keywords:
+                if col_keyword in original_query_lower:
+                    requested_column = col_keyword
+                    break
+            
+            if requested_column:
+                # Check if column exists in the specified table
+                specified_table_info = next((t for t in available_tables if t.get("table_name") == specified_table), None)
+                if specified_table_info:
+                    columns = specified_table_info.get("columns", [])
+                    # Normalize column names for comparison
+                    columns_lower = [c.lower() for c in columns]
+                    requested_col_normalized = requested_column.lower()
+                    
+                    if requested_col_normalized not in columns_lower:
+                        # Column doesn't exist in specified table - return error
+                        error_message = f"The requested dataset does not contain the field: **{requested_column}**."
+                        return query_type, selected_tables, needs_visualisation, error_message
+        
+        # Check if reasoning indicates a column doesn't exist (fallback if post-validation didn't catch it)
+        reasoning_lower = reasoning.lower()
+        if any(phrase in reasoning_lower for phrase in ["does not contain", "doesn't contain", "no column", "missing column", "column not found", "cannot compute"]):
+            # Try to find column name in reasoning or query
+            column_in_reasoning = None
+            for keyword, col_name in column_keywords.items():
+                if keyword in reasoning_lower or keyword in query_lower:
+                    column_in_reasoning = col_name
+                    break
+            
+            # Simple error message without table name
+            if column_in_reasoning:
+                error_message = f"The requested dataset does not contain the field: **{column_in_reasoning}**."
+            elif requested_column:
+                error_message = f"The requested dataset does not contain the field: **{requested_column}**."
+            else:
+                error_message = "The requested dataset does not contain the requested field."
+            
+            return query_type, selected_tables, needs_visualisation, error_message
+        else:
+            return query_type, selected_tables, needs_visualisation, None
         
     except Exception as e:
         print(f"❌ Error in query analysis: {e}")
@@ -269,4 +466,4 @@ Return ONLY JSON like:
         traceback.print_exc()
         print("-"*80 + "\n")
         # Default to SQL with all tables for safety
-        return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False
+        return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False, None

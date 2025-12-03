@@ -70,7 +70,7 @@ async def execute_semantic_search(
                     rpc_function_name,
                     {
                         "query_embedding": query_embedding,
-                        "match_count": 500  # Get top_k from each table
+                        "match_count": top_k  # Get top_k from each table
                     }
                 ).execute()
                 
@@ -195,7 +195,7 @@ async def _fallback_python_similarity_search(
 
     # First, get total count to determine how many batches we need
     BATCH_SIZE = 1000
-    PARALLEL_BATCHES = 50  # Number of parallel batch calls
+    PARALLEL_BATCHES = 1  # Number of parallel batch calls
     
     try:
         # Get total count (with a limit check to avoid fetching everything)
@@ -214,7 +214,7 @@ async def _fallback_python_similarity_search(
                 total_count = 10000  # Estimate, will fetch in parallel batches
         else:
             # Cap at reasonable limit for fallback (don't fetch millions)
-            total_count = min(total_count, 50000)  # Max 50k records for fallback
+            total_count = min(total_count, 3000)  
     except Exception as e:
         print(f"⚠️  Could not get count, using sequential fetching: {e}")
         total_count = None
