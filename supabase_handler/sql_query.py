@@ -247,6 +247,25 @@ Return a JSON object with filters and aggregation instructions:
     "year": {{"gte": min_year, "lte": max_year}} or null,
     "month": "month name or null",
     "gender": "gender value(s) in LOWERCASE letter or null (e.g., 'f', 'm', ['f', 'm'])",
+    "city": "city name in LOWERCASE or list of city names in LOWERCASE or null",
+    "icd_description": "ICD description string in LOWERCASE or list of strings in LOWERCASE or null",
+    "specialty": "specialty string in LOWERCASE or list of strings in LOWERCASE or null",
+    "procedure": "procedure string in LOWERCASE or list of strings in LOWERCASE or null",
+    "main_procedure": "main_procedure string in LOWERCASE or list of strings in LOWERCASE or null",
+    "drug": "drug name string in LOWERCASE or list of strings in LOWERCASE or null",
+    "sku": "SKU string in LOWERCASE or list of strings in LOWERCASE or null",
+    "hospitalizations": {{"gte": min_value, "lte": max_value}} or null,
+    "patients": {{"gte": min_value, "lte": max_value}} or null,
+    "new_patients": {{"gte": min_value, "lte": max_value}} or null,
+    "procedures": {{"gte": min_value, "lte": max_value}} or null,
+    "avg_age": {{"gte": min_value, "lte": max_value}} or null,
+    "avg_stay": {{"gte": min_value, "lte": max_value}} or null,
+    "avg_hosp_amount": {{"gte": min_value, "lte": max_value}} or null,
+    "avg_icu_amount": {{"gte": min_value, "lte": max_value}} or null,
+    "deaths": {{"gte": min_value, "lte": max_value}} or null,
+    "readmissions": {{"gte": min_value, "lte": max_value}} or null,
+    "approved_value": {{"gte": min_value, "lte": max_value}} or null,
+    "dispensed_units": {{"gte": min_value, "lte": max_value}} or null,
     "limit": number of results or null (if null, will fetch all records),
     "aggregations": {{
         "needed": true/false,
@@ -312,7 +331,32 @@ CRITICAL RULES:
    - For multiple genders, return an array: ["f", "m"]
    - If no gender is mentioned, set "gender" to null
 
-5. LIMIT:
+5. TEXT COLUMN FILTERS (city, icd_description, specialty, procedure, main_procedure, drug, sku):
+   - Extract text values from user queries for these columns
+   - Return null if not mentioned
+   - CRITICAL: ALL text values in the database are stored in LOWERCASE
+   - You MUST convert all text values to lowercase before returning them
+   - For single values, return a lowercase string: "city": "sao paulo", "procedure": "treatment of non infectious enteritis and colitis"
+   - For multiple values, return an array of lowercase strings: "drug": ["adalimumab", "infliximab"]
+   - Examples:
+     * "DRAINABLE COLOSTOMY BAG" → "drainable colostomy bag"
+     * "Treatment of Non Infectious Enteritis" → "treatment of non infectious enteritis"
+     * "São Paulo" → "sao paulo"
+   - These filters support exact matching (all values are lowercase in database)
+
+6. NUMERIC COLUMN FILTERS (hospitalizations, patients, new_patients, procedures, avg_age, avg_stay, avg_hosp_amount, avg_icu_amount, deaths, readmissions, approved_value, dispensed_units):
+   - Extract numeric ranges or exact values from user queries
+   - Return null if not mentioned
+   - For exact values: {{"gte": value, "lte": value}}
+   - For ranges: {{"gte": min_value, "lte": max_value}}
+   - For "greater than": {{"gte": min_value}} (lte can be omitted)
+   - For "less than": {{"lte": max_value}} (gte can be omitted)
+   - Examples:
+     * "hospitalizations > 100" → {{"hospitalizations": {{"gte": 100}}}}
+     * "patients between 50 and 200" → {{"patients": {{"gte": 50, "lte": 200}}}}
+     * "avg_age < 65" → {{"avg_age": {{"lte": 65}}}}
+
+7. LIMIT:
    - Only set "limit" if the user explicitly asks for a specific number of results
    - Otherwise, set "limit" to null to fetch all matching records
 
@@ -363,7 +407,34 @@ Examples (assuming current year is {current_year}):
   -> {{"aggregations": {{"needed": true, "group_by": ["state"], "metrics": [{{"field": "hospitalizations", "function": "avg"}}]}}}}
 
 - "total hospitalizations and deaths in São Paulo"
-  -> {{"state": "sp", "aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "sum"}}, {{"field": "deaths", "function": "sum"}}]}}}}"""
+  -> {{"state": "sp", "aggregations": {{"needed": true, "group_by": null, "metrics": [{{"field": "hospitalizations", "function": "sum"}}, {{"field": "deaths", "function": "sum"}}]}}}}
+
+- "records with drug adalimumab"
+  -> {{"drug": "adalimumab", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "show me procedures for colonoscopy"
+  -> {{"procedure": "colonoscopy", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "records from São Paulo city"
+  -> {{"city": "sao paulo", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "hospitalizations greater than 100"
+  -> {{"hospitalizations": {{"gte": 100}}, "limit": null, "aggregations": {{"needed": false}}}}
+
+- "patients between 50 and 200"
+  -> {{"patients": {{"gte": 50, "lte": 200}}, "limit": null, "aggregations": {{"needed": false}}}}
+
+- "records with avg_age less than 65"
+  -> {{"avg_age": {{"lte": 65}}, "limit": null, "aggregations": {{"needed": false}}}}
+
+- "drug distribution for adalimumab and infliximab"
+  -> {{"drug": ["adalimumab", "infliximab"], "limit": null, "aggregations": {{"needed": false}}}}
+
+- "records with procedure Treatment of Non Infectious Enteritis and Colitis"
+  -> {{"procedure": "treatment of non infectious enteritis and colitis", "limit": null, "aggregations": {{"needed": false}}}}
+
+- "DRAINABLE COLOSTOMY BAG WITH MICRO-POROUS ADHESIVE"
+  -> {{"procedure": "drainable colostomy bag with micro-porous adhesive", "limit": null, "aggregations": {{"needed": false}}}}"""
 
     try:
         messages = [
@@ -449,6 +520,37 @@ Examples (assuming current year is {current_year}):
                 elif gender_value:
                     query = query.eq("gender", gender_value)
                     query_params["filters"].append(f"gender = '{gender_value}'")
+            
+            # Apply text column filters (city, icd_description, specialty, procedure, main_procedure, drug, sku)
+            # Normalize all text values to lowercase to match database storage
+            text_filter_fields = ["city", "icd_description", "specialty", "procedure", "main_procedure", "drug", "sku"]
+            for field_name in text_filter_fields:
+                if filters.get(field_name):
+                    field_value = ensure_lowercase(filters[field_name])
+                    if isinstance(field_value, list):
+                        query = query.in_(field_name, field_value)
+                        query_params["filters"].append(f"{field_name} IN {field_value}")
+                    elif field_value:
+                        query = query.eq(field_name, field_value)
+                        query_params["filters"].append(f"{field_name} = '{field_value}'")
+            
+            # Apply numeric column filters (hospitalizations, patients, new_patients, procedures, avg_age, avg_stay, avg_hosp_amount, avg_icu_amount, deaths, readmissions, approved_value, dispensed_units)
+            numeric_filter_fields = ["hospitalizations", "patients", "new_patients", "procedures", "avg_age", "avg_stay", 
+                                     "avg_hosp_amount", "avg_icu_amount", "deaths", "readmissions", "approved_value", "dispensed_units"]
+            for field_name in numeric_filter_fields:
+                if filters.get(field_name):
+                    numeric_filter = filters[field_name]
+                    if isinstance(numeric_filter, dict):
+                        if "gte" in numeric_filter:
+                            query = query.gte(field_name, numeric_filter["gte"])
+                            query_params["filters"].append(f"{field_name} >= {numeric_filter['gte']}")
+                        if "lte" in numeric_filter:
+                            query = query.lte(field_name, numeric_filter["lte"])
+                            query_params["filters"].append(f"{field_name} <= {numeric_filter['lte']}")
+                    elif isinstance(numeric_filter, (int, float)):
+                        # Single value - treat as exact match
+                        query = query.eq(field_name, numeric_filter)
+                        query_params["filters"].append(f"{field_name} = {numeric_filter}")
             
             # Check if aggregations are needed
             aggregations = filters.get("aggregations", {})
@@ -553,6 +655,32 @@ Examples (assuming current year is {current_year}):
                             batch_query = batch_query.in_("gender", gender_value)
                         elif gender_value:
                             batch_query = batch_query.eq("gender", gender_value)
+                    
+                    # Apply text column filters for pagination batches
+                    # Normalize all text values to lowercase to match database storage
+                    text_filter_fields = ["city", "icd_description", "specialty", "procedure", "main_procedure", "drug", "sku"]
+                    for field_name in text_filter_fields:
+                        if filters.get(field_name):
+                            field_value = ensure_lowercase(filters[field_name])
+                            if isinstance(field_value, list):
+                                batch_query = batch_query.in_(field_name, field_value)
+                            elif field_value:
+                                batch_query = batch_query.eq(field_name, field_value)
+                    
+                    # Apply numeric column filters for pagination batches
+                    numeric_filter_fields = ["hospitalizations", "patients", "new_patients", "procedures", "avg_age", "avg_stay", 
+                                             "avg_hosp_amount", "avg_icu_amount", "deaths", "readmissions", "approved_value", "dispensed_units"]
+                    for field_name in numeric_filter_fields:
+                        if filters.get(field_name):
+                            numeric_filter = filters[field_name]
+                            if isinstance(numeric_filter, dict):
+                                if "gte" in numeric_filter:
+                                    batch_query = batch_query.gte(field_name, numeric_filter["gte"])
+                                if "lte" in numeric_filter:
+                                    batch_query = batch_query.lte(field_name, numeric_filter["lte"])
+                            elif isinstance(numeric_filter, (int, float)):
+                                # Single value - treat as exact match
+                                batch_query = batch_query.eq(field_name, numeric_filter)
                     
                     # Calculate how many records we can still fetch in this batch
                     remaining_slots = MAX_RECORDS - len(results)
