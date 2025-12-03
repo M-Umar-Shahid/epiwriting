@@ -176,7 +176,7 @@ const _DataframeElement = ({ data }: { data: DataframeData }) => {
       </div>
       {totalRows > 0 && (
         <div className="text-xs text-muted-foreground mt-2 px-2">
-          Total: {totalRows} rows | Displayed:{' '}
+          Total: {totalRows} rows
           {Math.min(displayedRows, totalRows)} rows
         </div>
       )}
