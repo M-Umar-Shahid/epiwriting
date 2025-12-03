@@ -427,7 +427,8 @@ Context from RAG: {context}
             await loading_msg.update()
             
             system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
-            If no data is found, explain this clearly to the user and suggest alternative queries."""
+            If no data is found, explain this clearly to the user and tell the user either to rewrite the query or ask for a different question. Just write this **dont** suggest any alternate explanation
+            or suggest any alternative queries.Just say I cant find records for this query """
             
             messages = [
                 build_system_message(system_prompt),
