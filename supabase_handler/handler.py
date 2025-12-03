@@ -73,7 +73,7 @@ async def handle_supabase_query(
         available_tables = discover_tables_for_disease(disease_name)
 
         # Store original query before any refinement
-        original_query = query
+        # original_query = query
 
         # Optional pre-step: refine user query using LLM with column context
         async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
@@ -156,24 +156,18 @@ async def handle_supabase_query(
 
     
 
-        print("\n" + "="*80)
-        print("🔄 QUERY REFINEMENT")
-        print("="*80)
-        print(f"  Original query: {original_query}")
+
         
-        refined_query = await _llm_improve_user_query(original_query, available_tables, openai_service)
+        refined_query = await _llm_improve_user_query(query, available_tables, openai_service)
         if refined_query:
             print(f"  ✨ Refined query: {refined_query}")
             print("="*80 + "\n")
             # Use refined query for table selection analysis
-            query_for_analysis = refined_query
-        else:
-            print("  ℹ️  No refinement applied (using original query)")
-            print("="*80 + "\n")
-            query_for_analysis = original_query
+            query = refined_query
+        
 
         query_type, selected_tables, needs_visualization, column_error_reasoning = await analyze_query_type(
-            query_for_analysis, 
+            query, 
             disease_name=disease_name,
             available_tables=available_tables,
             chat_history=history_text
