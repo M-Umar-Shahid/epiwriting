@@ -33,21 +33,4 @@ WELCOME_MESSAGE = (
 
 
 
-def get_table_display_name(table_name: str) -> str:
-    """
-    Get user-friendly display name for a database table name.
-    
-    Args:
-        table_name: Database table name (e.g., "crohns_outpatients")
-        
-    Returns:
-        Display name (e.g., "EW Outpatients")
-    """
-    table_display_names = {
-        "crohns_hospitalizations": "EW Hospitalizations",
-        "crohns_ans_hospitalizations": "EW ANS Hospitalizations",
-        "crohns_outpatients": "EW Outpatients",
-        "crohns_out_specialty": "EW Out Specialty",
-        "crohns_outpatients_drug_distribution": "EW Outpatients Drug Distribution"
-    }
-    return table_display_names.get(table_name, table_name)
+
