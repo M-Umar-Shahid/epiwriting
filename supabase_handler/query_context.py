@@ -37,12 +37,12 @@ async def extract_previous_query_context(
     if len(user_queries) < 2:
         return query
 
-    # Last 5 queries for context (most recent first)
-    recent_queries = user_queries[-5:]
     # All previous queries, excluding the current query
     previous_queries = user_queries[:-1]  # removes the last query (current query)
+    if not previous_queries:
+        return query
 
-    # Take the last 5 previous queries
+    # Take the last 5 previous queries (most recent first)
     recent_queries = previous_queries[-5:]
 
     queries_text = ""
@@ -52,65 +52,70 @@ async def extract_previous_query_context(
     prompt = {
         "role": "user",
         "content": f"""
-    You are a highly accurate query-linking assistant.
+You are a highly accurate query-linking assistant.
 
-    Your job is to determine whether the CURRENT QUERY depends on or refers to a SINGLE previous user query, and then merge them into one clean, standalone query.
+Your job is to determine whether the CURRENT QUERY depends on or refers to a SINGLE previous user query, and then merge them into one clean, standalone query.
 
-    ---
+---
 
-    # 🎯 **Your Goals**
-    1. Detect whether the CURRENT QUERY logically depends on earlier queries  
-    (implicit references like “above”, “previous”, “that data”, “same state”, “same disease”, “visualize this”, “get chart for it”, etc.).
-    2. If yes, choose **exactly ONE** previous query — the *correct* one based on meaning.
-    3. **NEVER** choose the CURRENT QUERY as its own previous query.
-    4. **NEVER** choose multiple queries.
-    5. Merge the referenced query + current query into a natural standalone query.
-    6. If the current query is standalone, return it unchanged.
+# 🎯 STRICT Goals (DO NOT SKIP MERGES)
+1. Treat the CURRENT QUERY as referring to a previous query whenever:
+   - It contains words like "above", "previous", "those", "them", "that data", "same as before", "same filters", "same state", "same disease", "same query", "this", "it", "that" in a way that clearly points to earlier context.
+   - It asks to "visualize this", "create chart for this", "plot it", "analyze the above", "use same filters", "do it again", "repeat for", etc.
+   - It would be ambiguous or impossible to answer correctly without knowing which earlier data/query it is talking about.
+2. In all such ambiguous or context-dependent cases, you **MUST** pick a previous query and merge. Do NOT return that there is no reference just because it is subtle.
+3. Choose **exactly ONE** previous query — the *most semantically relevant* one based on meaning, not just the newest blindly.
+4. **NEVER** choose the CURRENT QUERY as its own previous query.
+5. **NEVER** choose multiple queries.
+6. Merge the referenced query + current query into a natural standalone query.
+7. Only when you are clearly sure that the CURRENT QUERY is 100% standalone and does not rely on any previous query, you may return it unchanged.
 
-    ---
+---
 
-    # 🚫 **Hard rules**
-    - The referenced query MUST come only from the list below, NOT the current query.
-    - Do NOT reference or merge more than one previous query.
-    - Do not return phrases like “above data”, “same as before”, etc.
-    - You MUST pick the **correct most relevant query**, not simply the newest one.
+# 🚫 Hard rules
+- The referenced query MUST come only from the list below, NOT the current query.
+- Do NOT reference or merge more than one previous query.
+- Do NOT return phrases like "above data", "same as before", "previous query", "that data", etc.
+- You MUST pick the **correct most relevant query**, not simply the newest one.
+- When in doubt between "no reference" vs "some reference", **prefer treating it as a reference and merge**.
 
-    ---
+---
 
-    # 🧠 **Important reasoning instructions**
-    Think about:
-    - semantic continuity  
-    - subject continuity  
-    - object continuity  
-    - action continuity  
-    - whether the new query is impossible to answer alone  
-    - whether missing context must come from a previous query  
+# 🧠 Important reasoning instructions
+Think about:
+- semantic continuity  
+- subject continuity (same disease, same dataset, same population)  
+- object continuity (same state, region, year range, filters)  
+- action continuity (first "get data", then "visualize it", then "filter it more")  
+- whether the new query is impossible or underspecified alone  
+- whether missing context must come from a previous query  
 
-    Examples:
-    - “create a chart for this” refers to the last query that returned data  
-    - “now do it for females only” refers to the last demographic query  
-    - “repeat the same for 2020” refers to last query about a dataset  
+Examples:
+- "create a chart for this" refers to the last query that returned data  
+- "now do it for females only" refers to the last demographic query  
+- "repeat the same for 2020" refers to last query about a dataset  
+- "apply the same filters but for 2021" refers to the last filtered data query  
 
-    ---
+---
 
-    # 📝 CURRENT QUERY
-    "{query}"
+# 📝 CURRENT QUERY
+"{query}"
 
-    # 🕘 PREVIOUS USER QUERIES (most recent first)
-    {queries_text}
+# 🕘 PREVIOUS USER QUERIES (most recent first)
+{queries_text}
 
-    ---
+---
 
-    # 📤 Return ONLY JSON in this EXACT format:
-    {{
-    "refers_to_previous": true/false,
-    "referenced_query_number": <1-{len(recent_queries)} or null>,
-    "referenced_query": "<text or null>",
-    "merged_query": "<final merged query>",
-    "confidence": "high" | "medium" | "low"
-    }}
-    """
-}
+# 📤 Return ONLY JSON in this EXACT format:
+{{
+  "refers_to_previous": true/false,
+  "referenced_query_number": <1-{len(recent_queries)} or null>,
+  "referenced_query": "<text or null>",
+  "merged_query": "<final merged query>",
+  "confidence": "high" | "medium" | "low"
+}}
+"""
+    }
 
 
     try:
@@ -122,20 +127,31 @@ async def extract_previous_query_context(
         )
 
         result = json.loads(resp.choices[0].message.content or "{}")
-        refers_to_previous = result.get("refers_to_previous", False)
+
+        # Primary signal: whether the model produced a different merged_query
+        merged_query = result.get("merged_query")
         referenced_query_number = result.get("referenced_query_number")
         referenced_query = result.get("referenced_query")
-        merged_query = result.get("merged_query")
+        refers_to_previous = result.get("refers_to_previous", False)
         confidence = result.get("confidence", "low")
 
-        # If a query was identified and merged with sufficient confidence, return merged query
-        if refers_to_previous and referenced_query_number and referenced_query and merged_query and confidence in ["high", "medium"]:
-            print(f"✅ Identified previous query #{referenced_query_number}: '{referenced_query[:80]}...' (confidence: {confidence})")
-            print(f"🧩 Merged query: '{merged_query[:120]}...'")
-            return merged_query.strip()
+        if isinstance(merged_query, str):
+            merged_query_stripped = merged_query.strip()
+        else:
+            merged_query_stripped = ""
 
-        # No reference found or low confidence - return original query
-        print("⏭️  No previous query reference found, using original query")
+        # If the model produced a non-empty merged query that is different from the current query,
+        # trust it and use it (even if confidence is low), since the prompt requires it to be standalone.
+        if merged_query_stripped and merged_query_stripped != query.strip():
+            if referenced_query and referenced_query_number:
+                print(f"✅ Identified previous query #{referenced_query_number}: '{referenced_query[:80]}...' (confidence: {confidence})")
+            else:
+                print(f"✅ Using merged query from LLM (confidence: {confidence})")
+            print(f"🧩 Merged query: '{merged_query_stripped[:120]}...'")
+            return merged_query_stripped
+
+        # Otherwise, fall back to original query
+        print("⏭️  No usable merged query produced, using original query")
         return query
 
     except Exception as e:
