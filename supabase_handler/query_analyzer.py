@@ -214,10 +214,13 @@ CRITICAL TABLE SELECTION RULES:
    - These are DIFFERENT datasets - do NOT mix them unless user explicitly asks for both
 
 4. **General query patterns**:
-   - If query mentions "hospitalizations", "admissions", "hospital stays", "inpatient" (without "ANS"): target "hospitalizations" table ONLY
-   - If query mentions "ANS hospitalizations" or "ANS": target "ans_hospitalizations" table ONLY
-   - If query mentions "outpatients", "outpatient", "consultations", "procedures": target "outpatients" or "out_specialty" tables
-   - If query mentions "treatment", "therapy", "medication", "drugs": target "outpatients_drug_distribution" table
+   - Match query keywords to table descriptions and column names from the AVAILABLE TABLES section above
+   - If query mentions "procedure" or filters by procedure name: Look for tables with TEXT columns named "procedure" or "main_procedure" - use those tables
+   - If query mentions "specialty" or physician type: Look for tables with TEXT column named "specialty" - use those tables
+   - If query mentions "drug", "medication", "therapy": Look for tables with "drug" or related columns - use those tables
+   - If query mentions "hospitalizations", "admissions", "hospital stays", "inpatient": Match to tables with hospitalization-related columns
+   - If query mentions "outpatients", "outpatient", "consultations": Match to tables with outpatient-related columns
+    - If query mentions "ANS hospitalizations" or "ANS": target "ans_hospitalizations" table ONLY
    - If query is generic (e.g., "show me data", "all records", "everything"): use ALL available tables
    - If query doesn't specify dataset type: use ALL available tables for comprehensive results
 
