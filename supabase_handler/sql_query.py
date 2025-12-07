@@ -4,8 +4,9 @@ SQL query handler for structured queries
 
 from supabase_handler.service import SupabaseService
 from services.openai import get_openai_service
-from typing import List, Dict, Any, Union
+from typing import List, Dict, Any, Union, Optional, Callable, Awaitable
 import json
+import asyncio
 
 
 def compute_aggregations(results: List[Dict[str, Any]], aggregations: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -30,9 +31,57 @@ def compute_aggregations(results: List[Dict[str, Any]], aggregations: Dict[str, 
     group_by = aggregations.get("group_by", [])
     metrics = aggregations.get("metrics", [])
     
-    # If no metrics specified, return empty
+    # If no metrics specified but aggregation is needed, auto-detect numeric columns
     if not metrics:
-        return []
+        # Exclude non-numeric columns and internal fields
+        # Note: "id" is excluded from auto-detection (summing IDs doesn't make sense)
+        # but can still be used for count if no other metrics are found
+        # Note: "year" is excluded from auto-detection (years are for grouping, not aggregation)
+        excluded_cols = {"id", "year", "procedure_embedding", "text_representation", "created_at", "_is_aggregate", "_table_name"}
+        
+        # Find all numeric columns
+        numeric_cols = []
+        for col in df.columns:
+            if col in excluded_cols:
+                continue
+            # Check if column is numeric using pandas' built-in method
+            if pd.api.types.is_numeric_dtype(df[col]):
+                numeric_cols.append(col)
+            elif df[col].dtype == 'object':
+                # Try to convert to numeric
+                try:
+                    pd.to_numeric(df[col], errors='raise')
+                    numeric_cols.append(col)
+                except:
+                    pass
+        
+        # Create default metrics based on column names
+        # Priority: sum for count fields, avg for avg_* fields, sum for others
+        metrics = []
+        
+        # Common count/sum fields (should be summed)
+        sum_fields = ["hospitalizations", "patients", "new_patients", "procedures", "deaths", 
+                     "readmissions", "approved_value", "dispensed_units"]
+        
+        # Average fields (should be averaged)
+        avg_fields = ["avg_age", "avg_stay", "avg_hosp_amount", "avg_icu_amount"]
+        
+        for col in numeric_cols:
+            if col in sum_fields:
+                metrics.append({"field": col, "function": "sum"})
+            elif col in avg_fields:
+                metrics.append({"field": col, "function": "avg"})
+            elif col.startswith("avg_"):
+                metrics.append({"field": col, "function": "avg"})
+            else:
+                # Default to sum for other numeric fields
+                metrics.append({"field": col, "function": "sum"})
+        
+        # If no numeric columns found, at least add record count
+        if not metrics:
+            metrics = [{"field": "id", "function": "count"}]
+        
+        print(f"  🔍 Auto-detected {len(metrics)} metrics for aggregation: {[m['field'] for m in metrics]}")
     
     # If no group_by, aggregate all records into one row
     if not group_by:
@@ -140,7 +189,8 @@ def ensure_lowercase(value: Union[str, List[str], None]) -> Union[str, List[str]
 async def execute_sql_query(
     query_text: str,
     selected_tables: List[str] = None,
-    available_tables: List[Dict[str, Any]] = None
+    available_tables: List[Dict[str, Any]] = None,
+    status_callback: Optional[Callable[[str], Awaitable[None]]] = None
 ) -> List[Dict[str, Any]]:
     """
     Execute SQL query on selected tables using GPT to generate query
@@ -149,6 +199,7 @@ async def execute_sql_query(
         query_text: User's query text (used to generate SQL)
         selected_tables: List of table names to query (e.g., ["crohns_hospitalizations"])
         available_tables: List of table info dicts with schema information
+        status_callback: Optional async callback function to update status messages (e.g., loading_msg.update)
         
     Returns:
         List of records from the database
@@ -600,120 +651,208 @@ Examples (assuming current year is {current_year}):
                 # Supabase PostgREST now supports up to 10000 records per request
                 # We use pagination for queries that exceed this limit
                 BATCH_SIZE = 1000
-                MAX_RECORDS = 10000  # Maximum total records to fetch
-                results = []
-                offset = 0
                 
-                while True:
-                    # Check if we've reached the maximum record limit
-                    if len(results) >= MAX_RECORDS:
-                        print(f"  ⚠️  Reached maximum record limit ({MAX_RECORDS}). Stopping pagination.")
-                        results = results[:MAX_RECORDS]
-                        break
-                    
-                    # Build query for this batch
-                    batch_query = client.table(table_name).select("*")
-                    
-                    # Reapply all filters from GPT response
-                    if filters.get("state"):
-                        # Ensure lowercase (GPT should return lowercase, but normalize just in case)
-                        state_value = ensure_lowercase(filters["state"])
+                # Retry with decreasing record limits if query fails
+                MAX_RECORDS_ATTEMPTS = [40000, 25000, 10000]
+                results = []
+                pagination_success = False
+                
+                for attempt_num, MAX_RECORDS in enumerate(MAX_RECORDS_ATTEMPTS, 1):
+                    try:
+                        print(f"  📊 Attempt {attempt_num}/{len(MAX_RECORDS_ATTEMPTS)}: Fetching up to {MAX_RECORDS} records...")
                         
-                        if isinstance(state_value, list):
-                            batch_query = batch_query.in_("state", state_value)
-                        elif state_value:
-                            batch_query = batch_query.eq("state", state_value)
-                    
-                    if filters.get("region"):
-                        # Normalize region to lowercase before applying
-                        region_value = ensure_lowercase(filters["region"])
-                        if region_value:
-                            batch_query = batch_query.eq("region", region_value)
-                    
-                    if filters.get("year"):
-                        year_filter = filters["year"]
-                        if isinstance(year_filter, dict):
-                            if "gte" in year_filter:
-                                batch_query = batch_query.gte("year", year_filter["gte"])
-                            if "lte" in year_filter:
-                                batch_query = batch_query.lte("year", year_filter["lte"])
-                        elif isinstance(year_filter, int):
-                            batch_query = batch_query.eq("year", year_filter)
-                    
-                    if filters.get("month"):
-                        # Normalize month to lowercase before applying
-                        month_value = ensure_lowercase(filters["month"])
-                        if month_value:
-                            batch_query = batch_query.eq("month", month_value)
-                    
-                    if filters.get("gender"):
-                        # Normalize gender to lowercase before applying
-                        gender_value = ensure_lowercase(filters["gender"])
+                        if status_callback and attempt_num > 1:
+                            try:
+                                await status_callback(f"Hang on, this is taking a bit longer than expected...")
+                            except Exception as cb_error:
+                                print(f"  ⚠️  Status callback error: {cb_error}")
                         
-                        # Handle multiple genders (array)
-                        if isinstance(gender_value, list):
-                            batch_query = batch_query.in_("gender", gender_value)
-                        elif gender_value:
-                            batch_query = batch_query.eq("gender", gender_value)
-                    
-                    # Apply text column filters for pagination batches
-                    # Normalize all text values to lowercase to match database storage
-                    text_filter_fields = ["city", "icd_description", "specialty", "procedure", "main_procedure", "drug", "sku"]
-                    for field_name in text_filter_fields:
-                        if filters.get(field_name):
-                            field_value = ensure_lowercase(filters[field_name])
-                            if isinstance(field_value, list):
-                                batch_query = batch_query.in_(field_name, field_value)
-                            elif field_value:
-                                batch_query = batch_query.eq(field_name, field_value)
-                    
-                    # Apply numeric column filters for pagination batches
-                    numeric_filter_fields = ["hospitalizations", "patients", "new_patients", "procedures", "avg_age", "avg_stay", 
-                                             "avg_hosp_amount", "avg_icu_amount", "deaths", "readmissions", "approved_value", "dispensed_units"]
-                    for field_name in numeric_filter_fields:
-                        if filters.get(field_name):
-                            numeric_filter = filters[field_name]
-                            if isinstance(numeric_filter, dict):
-                                if "gte" in numeric_filter:
-                                    batch_query = batch_query.gte(field_name, numeric_filter["gte"])
-                                if "lte" in numeric_filter:
-                                    batch_query = batch_query.lte(field_name, numeric_filter["lte"])
-                            elif isinstance(numeric_filter, (int, float)):
-                                # Single value - treat as exact match
-                                batch_query = batch_query.eq(field_name, numeric_filter)
-                    
-                    # Calculate how many records we can still fetch in this batch
-                    remaining_slots = MAX_RECORDS - len(results)
-                    current_batch_size = min(BATCH_SIZE, remaining_slots)
-                    
-                    # Apply pagination
-                    batch_query = batch_query.range(offset, offset + current_batch_size - 1)
-                    
-                    # Execute batch query
-                    batch_response = batch_query.execute()
-                    batch_results = batch_response.data if batch_response.data else []
-                    
-                    if not batch_results:
-                        # No more records
+                        results = []
+                        offset = 0
+                        
+                        while True:
+                            # Check if we've reached the maximum record limit
+                            if len(results) >= MAX_RECORDS:
+                                print(f"  ⚠️  Reached maximum record limit ({MAX_RECORDS}). Stopping pagination.")
+                                results = results[:MAX_RECORDS]
+                                break
+                            
+                            # Build query for this batch
+                            batch_query = client.table(table_name).select("*")
+                            
+                            # Reapply all filters from GPT response
+                            if filters.get("state"):
+                                # Ensure lowercase (GPT should return lowercase, but normalize just in case)
+                                state_value = ensure_lowercase(filters["state"])
+                                
+                                if isinstance(state_value, list):
+                                    batch_query = batch_query.in_("state", state_value)
+                                elif state_value:
+                                    batch_query = batch_query.eq("state", state_value)
+                            
+                            if filters.get("region"):
+                                # Normalize region to lowercase before applying
+                                region_value = ensure_lowercase(filters["region"])
+                                if region_value:
+                                    batch_query = batch_query.eq("region", region_value)
+                            
+                            if filters.get("year"):
+                                year_filter = filters["year"]
+                                if isinstance(year_filter, dict):
+                                    if "gte" in year_filter:
+                                        batch_query = batch_query.gte("year", year_filter["gte"])
+                                    if "lte" in year_filter:
+                                        batch_query = batch_query.lte("year", year_filter["lte"])
+                                elif isinstance(year_filter, int):
+                                    batch_query = batch_query.eq("year", year_filter)
+                            
+                            if filters.get("month"):
+                                # Normalize month to lowercase before applying
+                                month_value = ensure_lowercase(filters["month"])
+                                if month_value:
+                                    batch_query = batch_query.eq("month", month_value)
+                            
+                            if filters.get("gender"):
+                                # Normalize gender to lowercase before applying
+                                gender_value = ensure_lowercase(filters["gender"])
+                                
+                                # Handle multiple genders (array)
+                                if isinstance(gender_value, list):
+                                    batch_query = batch_query.in_("gender", gender_value)
+                                elif gender_value:
+                                    batch_query = batch_query.eq("gender", gender_value)
+                            
+                            # Apply text column filters for pagination batches
+                            # Normalize all text values to lowercase to match database storage
+                            text_filter_fields = ["city", "icd_description", "specialty", "procedure", "main_procedure", "drug", "sku"]
+                            for field_name in text_filter_fields:
+                                if filters.get(field_name):
+                                    field_value = ensure_lowercase(filters[field_name])
+                                    if isinstance(field_value, list):
+                                        batch_query = batch_query.in_(field_name, field_value)
+                                    elif field_value:
+                                        batch_query = batch_query.eq(field_name, field_value)
+                            
+                            # Apply numeric column filters for pagination batches
+                            numeric_filter_fields = ["hospitalizations", "patients", "new_patients", "procedures", "avg_age", "avg_stay", 
+                                                     "avg_hosp_amount", "avg_icu_amount", "deaths", "readmissions", "approved_value", "dispensed_units"]
+                            for field_name in numeric_filter_fields:
+                                if filters.get(field_name):
+                                    numeric_filter = filters[field_name]
+                                    if isinstance(numeric_filter, dict):
+                                        if "gte" in numeric_filter:
+                                            batch_query = batch_query.gte(field_name, numeric_filter["gte"])
+                                        if "lte" in numeric_filter:
+                                            batch_query = batch_query.lte(field_name, numeric_filter["lte"])
+                                    elif isinstance(numeric_filter, (int, float)):
+                                        # Single value - treat as exact match
+                                        batch_query = batch_query.eq(field_name, numeric_filter)
+                            
+                            # Calculate how many records we can still fetch in this batch
+                            remaining_slots = MAX_RECORDS - len(results)
+                            current_batch_size = min(BATCH_SIZE, remaining_slots)
+                            
+                            # Apply pagination
+                            batch_query = batch_query.range(offset, offset + current_batch_size - 1)
+                            
+                            # Execute batch query with retry logic for timeout errors
+                            MAX_RETRIES = 3
+                            retry_count = 0
+                            batch_results = []
+                            
+                            while retry_count < MAX_RETRIES:
+                                try:
+                                    batch_response = batch_query.execute()
+                                    batch_results = batch_response.data if batch_response.data else []
+                                    break  # Success, exit retry loop
+                                except Exception as e:
+                                    error_str = str(e).lower()
+                                    error_type = type(e).__name__
+                                    
+                                    # Check if it's a timeout-related error
+                                    is_timeout = (
+                                        "timeout" in error_str or
+                                        "statement timeout" in error_str or
+                                        "cancelling" in error_str or
+                                        "cancelled" in error_str or
+                                        "timed out" in error_str
+                                    )
+                                    
+                                    if is_timeout and retry_count < MAX_RETRIES - 1:
+                                        retry_count += 1
+                                        wait_time = min(2 ** retry_count, 10)  # Exponential backoff, max 10 seconds
+                                        
+                                        print(f"  ⚠️  Batch query timeout (attempt {retry_count}/{MAX_RETRIES}). Retrying in {wait_time}s...")
+                                        
+                                        # Update status callback if provided
+                                        if status_callback:
+                                            try:
+                                                await status_callback("Hang on, this is taking a bit longer than expected. Retrying...")
+                                            except Exception as cb_error:
+                                                print(f"  ⚠️  Status callback error: {cb_error}")
+                                        
+                                        await asyncio.sleep(wait_time)
+                                    else:
+                                        # Not a timeout or max retries reached, re-raise the exception
+                                        if is_timeout:
+                                            print(f"  ❌ Batch query timeout after {MAX_RETRIES} attempts. Giving up on this batch.")
+                                        else:
+                                            print(f"  ❌ Batch query error ({error_type}): {e}")
+                                        raise
+                            
+                            if not batch_results:
+                                # No more records
+                                break
+                            
+                            results.extend(batch_results)
+                            
+                            # If we've reached the max limit, stop
+                            if len(results) >= MAX_RECORDS:
+                                results = results[:MAX_RECORDS]
+                                break
+                            
+                            # If we got fewer records than the batch size, we've reached the end
+                            if len(batch_results) < current_batch_size:
+                                break
+                            
+                            # Check if we've reached the user-specified limit
+                            if limit is not None and isinstance(limit, int) and len(results) >= limit:
+                                results = results[:limit]
+                                break
+                            
+                            offset += current_batch_size
+                        
+                        # If we got here, pagination succeeded
+                        pagination_success = True
+                        print(f"  ✅ Successfully fetched {len(results)} records with limit {MAX_RECORDS}")
                         break
-                    
-                    results.extend(batch_results)
-                    
-                    # If we've reached the max limit, stop
-                    if len(results) >= MAX_RECORDS:
-                        results = results[:MAX_RECORDS]
-                        break
-                    
-                    # If we got fewer records than the batch size, we've reached the end
-                    if len(batch_results) < current_batch_size:
-                        break
-                    
-                    # Check if we've reached the user-specified limit
-                    if limit is not None and isinstance(limit, int) and len(results) >= limit:
-                        results = results[:limit]
-                        break
-                    
-                    offset += current_batch_size
+                        
+                    except Exception as e:
+                        error_str = str(e).lower()
+                        error_type = type(e).__name__
+                        
+                        # Check if it's a timeout or cancellation error
+                        is_timeout_or_cancel = (
+                            "timeout" in error_str or
+                            "statement timeout" in error_str or
+                            "cancelling" in error_str or
+                            "cancelled" in error_str or
+                            "timed out" in error_str
+                        )
+                        
+                        if is_timeout_or_cancel and attempt_num < len(MAX_RECORDS_ATTEMPTS):
+                            print(f"  ⚠️  Query failed with {MAX_RECORDS} record limit ({error_type}). Retrying with smaller limit...")
+                            # Continue to next attempt with smaller limit
+                            continue
+                        else:
+                            # Either not a timeout/cancel error, or this is the last attempt
+                            if attempt_num == len(MAX_RECORDS_ATTEMPTS):
+                                print(f"  ❌ All pagination attempts failed. Last error ({error_type}): {e}")
+                            raise
+                
+                if not pagination_success:
+                    print(f"  ❌ Failed to fetch records after {len(MAX_RECORDS_ATTEMPTS)} attempts with decreasing limits")
+                    results = []
                 
             else:
                 # Single query execution (limit <= 10000)
