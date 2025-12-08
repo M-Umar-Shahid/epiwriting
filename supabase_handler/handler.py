@@ -179,7 +179,18 @@ async def handle_supabase_query(
             print("📊 Step 2: Executing SQL query...")
             loading_msg.content = "Processing your request..."
             await loading_msg.update()
-            results = await execute_sql_query(query, selected_tables=selected_tables, available_tables=available_tables)
+            
+            # Create status callback to update loading message
+            async def update_status(message: str):
+                loading_msg.content = message
+                await loading_msg.update()
+            
+            results = await execute_sql_query(
+                query, 
+                selected_tables=selected_tables, 
+                available_tables=available_tables,
+                status_callback=update_status
+            )
             print(f"✅ SQL query executed. Results: {len(results)} records")
             
             # Check if results are aggregate results
@@ -559,7 +570,7 @@ Context from RAG: {context}
         if results:
             try:
                 # Remove procedure_embedding, text_representation, created_at, and internal flags from display
-                columns_to_exclude = {"procedure_embedding", "text_representation", "created_at", "_is_aggregate"}
+                columns_to_exclude = {"procedure_embedding", "text_representation", "created_at", "_is_aggregate","_table_name"}
                 display_results = []
                 for record in results:
                     display_record = {k: v for k, v in record.items() if k not in columns_to_exclude}
