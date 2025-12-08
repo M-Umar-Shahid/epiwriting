@@ -36,7 +36,7 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 EMBEDDING_MODEL = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-large")
 EMBEDDING_DIMENSION = int(os.getenv("OPENAI_EMBEDDING_DIMENSION", "256"))
-BATCH_SIZE = 70  # Process embeddings in batches to avoid rate limits
+BATCH_SIZE = 200  # Process embeddings in batches to avoid rate limits
 
 # Get the directory where this script is located
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -369,7 +369,7 @@ def load_data(data_type: str, clear_table: bool = False):
         if records:
             try:
                 # Insert in smaller chunks to avoid payload size issues
-                chunk_size = 40
+                chunk_size = 100
                 for j in range(0, len(records), chunk_size):
                     chunk = records[j:j+chunk_size]
                     result = supabase.table(table_name).insert(chunk).execute()

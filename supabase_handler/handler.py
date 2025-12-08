@@ -15,9 +15,6 @@ from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
-from supabase_handler.query_context import (
-    extract_previous_query_context,
-)
 import json
 
 openai_service = get_openai_service()
@@ -55,14 +52,6 @@ async def handle_supabase_query(
         if len(history_text) > MAX_HISTORY_CHARS:
             history_text = history_text[-MAX_HISTORY_CHARS:]
 
-        # Attempt to merge with previous query context
-        merged_query = await extract_previous_query_context(
-            query, chat_history, disease_name
-        )
-        # extract_previous_query_context always returns a string (merged or original)
-        if merged_query != query:
-            print(f"🔍 Merged query: {merged_query}")
-        query = merged_query
 
         # Step 1: Analyze query to decide between SQL and semantic search, and which tables to use
         print("📊 Step 1: Analyzing query type and table selection...")
