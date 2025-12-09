@@ -14,6 +14,7 @@ from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
 from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
+from services.db_service import get_db_pool
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
 import json
@@ -62,101 +63,7 @@ async def handle_supabase_query(
         from supabase_handler.table_discovery import discover_tables_for_disease
         available_tables = discover_tables_for_disease(disease_name)
 
-        # Store original query before any refinement
-        # original_query = query
-
-        # Optional pre-step: refine user query using LLM with column context
-        async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
-            """
-            Refines the user query ONLY when:
-            - The query involves years/yearly time ranges, AND
-            - The user is requesting data/records (not textual studies/explanations)
-
-            It ONLY adds missing aggregation context:
-            - If a single year is mentioned → group by month (if month column exists)
-            - If multiple years or year ranges are mentioned → group by year
-
-            Otherwise: returns the original query WITHOUT modification.
-            """
-
-            try:
-                # ----------------------------------------------------
-                # 1. Extract table columns
-                # ----------------------------------------------------
-                table_columns = {
-                    (t.get("table_name") or t.get("schema_name") or "unknown"): (t.get("columns") or [])
-                    for t in tables_ctx or []
-                }
-
-                # ----------------------------------------------------
-                # 2. Ask LLM to ONLY add aggregation guidance
-                # ----------------------------------------------------
-                prompt = {
-                    "role": "user",
-                    "content": f"""
-        You are a minimal query refinement assistant. ONLY refine the query 
-        to clarify aggregation level when the user references years.
-
-        Rules:
-        - Do NOT rewrite the whole query.
-        - Do NOT change field values or introduce lowercase/no-diacritics rules.
-        - Do NOT change table or column names.
-        - Do NOT invent columns.
-        - Only decide:
-        * "group by year"
-        * OR "group by month" (if a 'month' column exists)
-        - Use the user's exact wording.
-        - Never alter meaning.
-        - If multiple years or year ranges are mentioned → add "group by year"
-        - If a single year is mentioned → add "group by month" (only if the month column exists)
-        - If the query already expresses aggregation → return it unchanged.
-
-        Return ONLY JSON:
-        {{
-        "refined_query": "<the minimally refined query>"
-        }}
-
-        USER QUERY:
-        {q}
-
-        AVAILABLE TABLE COLUMNS:
-        {json.dumps(table_columns)}
-        """
-                }
-
-                resp = await openai_service.client.chat.completions.create(
-                    model="gpt-5-nano",
-                    messages=[prompt],
-                    response_format={"type": "json_object"}
-                )
-
-                raw = resp.choices[0].message.content or "{}"
-                obj = json.loads(raw)
-                refined = obj.get("refined_query")
-
-                # Fallback to original if invalid
-                if not isinstance(refined, str) or not refined.strip():
-                    return q
-
-                return refined.strip()
-
-            except Exception as e:
-                print(f"⚠️  LLM query refinement failed: {e}")
-                return q
-
-    
-
-
-        
-        refined_query = await _llm_improve_user_query(query, available_tables, openai_service)
-        if refined_query:
-            print(f"  ✨ Refined query: {refined_query}")
-            print("="*80 + "\n")
-            # Use refined query for table selection analysis
-            query = refined_query
-        
-
-        query_type, selected_tables, needs_visualization, column_error_reasoning = await analyze_query_type(
+        query_type, selected_tables, needs_visualization, column_error_reasoning, refined_query = await analyze_query_type(
             query, 
             disease_name=disease_name,
             available_tables=available_tables,
@@ -164,6 +71,11 @@ async def handle_supabase_query(
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
+        
+        # Use refined query for SQL execution if refinement was applied
+        if refined_query and refined_query != query:
+            print(f"  ✨ Using refined query: {refined_query}")
+            query = refined_query
 
         # Check if query analyzer detected a missing column issue
         if column_error_reasoning:
@@ -354,8 +266,31 @@ async def handle_supabase_query(
             
             datasets_text = "\n".join([f"- **{ds}**" for ds in dataset_names])
             
+            # Try to get prompt from database first, then fallback to function
+            base_prompt = None
+            if disease_name:
+                try:
+                    pool = await get_db_pool()
+                    query = """
+                        SELECT disease."systemPrompt" FROM "Disease" disease
+                        WHERE lower(disease.name) = lower($1)
+                        LIMIT 1
+                    """
+                    async with pool.acquire() as conn:
+                        row = await conn.fetchrow(query, disease_name)
+                        if row and row.get("systemPrompt"):
+                            base_prompt = row.get("systemPrompt")
+                            print(f"✅ Found prompt in database for '{disease_name}'")
+                except Exception as e:
+                    print(f"⚠️  Warning: failed to fetch system prompt from database for '{disease_name}': {e}")
+            
+            # Fallback to default prompt if not found in database
+            if not base_prompt:
+                base_prompt = get_base_system_prompt()
+                if disease_name:
+                    print(f"ℹ️  Using default system prompt (no database prompt found) for '{disease_name}'")
+            
             # Build system prompt with base prompt, date context, and formatted sections
-            base_prompt = get_base_system_prompt()
             system_prompt = f"""{base_prompt}
 
 CURRENT DATE CONTEXT:

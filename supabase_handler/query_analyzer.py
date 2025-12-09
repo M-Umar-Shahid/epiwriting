@@ -6,6 +6,7 @@ from services.openai import get_openai_service
 from typing import Literal, List, Dict, Any, Optional
 from datetime import datetime
 import json
+import re
 from supabase_handler.table_discovery import discover_tables_for_disease
 
 
@@ -14,7 +15,7 @@ async def analyze_query_type(
     disease_name: str = "",
     available_tables: Optional[List[Dict[str, Any]]] = None,
     chat_history: str = ""
-) -> tuple[Literal["sql", "semantic_text"], List[str], bool, str | None]:
+) -> tuple[Literal["sql", "semantic_text"], List[str], bool, str | None, str]:
     """
     Use GPT to analyze query and decide between SQL query or semantic search, and which tables to query
     
@@ -25,11 +26,12 @@ async def analyze_query_type(
         chat_history: Previous conversation history (formatted as string) for context
         
     Returns:
-        Tuple of (query_type, selected_tables, needs_visualization, column_error_reasoning):
+        Tuple of (query_type, selected_tables, needs_visualization, column_error_reasoning, refined_query):
         - query_type: "sql" for structured queries, "semantic" for conceptual queries
         - selected_tables: List of table names to query (e.g., ["crohns_hospitalizations"])
         - needs_visualization: Whether visualization is needed
         - column_error_reasoning: If reasoning indicates column doesn't exist, returns the reasoning message, else None
+        - refined_query: The refined query with aggregation hints (group by month/year) if applicable, otherwise original query
     """
     print("\n" + "-"*80)
     print("🔍 QUERY ANALYZER - START")
@@ -48,7 +50,7 @@ async def analyze_query_type(
         print("    - Disease name doesn't match any table patterns")
         print("    - Tables haven't been created yet")
         print("-"*80 + "\n")
-        return "sql", [], False, None
+        return "sql", [], False, None, query
     
     print(f"  Available tables ({len(available_tables)}):")
     for table in available_tables:
@@ -112,35 +114,9 @@ async def analyze_query_type(
         print("⚠️  OpenAI service not available, defaulting to SQL with all tables")
         print("-"*80 + "\n")
         # Default to SQL with all tables
-        return "sql", [t["table_name"] for t in available_tables]
+        return "sql", [t["table_name"] for t in available_tables], False, None, query
 
     print("  OpenAI service available, calling GPT for analysis...")
-
-    # COMMENTED OUT: Deterministic fast-path: procedure-driven queries should use semantic similarity on records
-    # q_lower = query.lower()
-    # mentions_outpatient = any(k in q_lower for k in ["outpatient", "outpatients"])
-    # mentions_procedure = any(k in q_lower for k in ["procedure", "procedures", "radiography", "x-ray", "tomography", "endoscopy", "ultrasound"]) or \
-    #     (":" in q_lower and len(q_lower.split(":")[-1].strip()) > 0)
-
-    # Visualization intent heuristics
-    viz_intent = any(k in query.lower() for k in ["chart", "graph", "plot", "trend", "year by year", "over time"])
-
-    # COMMENTED OUT: semantic_records fast-path logic
-    # if mentions_procedure:
-    #     # Prefer outpatients if requested, else include relevant tables that carry procedure embeddings
-    #     available_table_names = [t["table_name"] for t in available_tables]
-    #     candidates = []
-    #     if mentions_outpatient and "crohns_outpatients" in available_table_names:
-    #         candidates = ["crohns_outpatients"]
-    #     else:
-    #         # Fall back to any tables that likely have procedure embeddings
-    #         for name in ["crohns_outpatients", "crohns_hospitalizations"]:
-    #             if name in available_table_names:
-    #                 candidates.append(name)
-
-    #     if candidates:
-    #         print("  ✅ Fast-path: Using semantic_records due to procedure intent")
-    #         return "semantic_records", candidates, viz_intent
     
     # Get current date for context
     current_date = datetime.now()
@@ -274,12 +250,31 @@ A visualization is NOT needed when:
    - The output is textual/explanatory.
    - The data requested is not chart-friendly.
 
+3. **QUERY REFINEMENT** (CRITICAL - only if query_type is "sql"):
+   You MUST refine the query to add aggregation hints only when ALL of these conditions are met:
+   - query_type is "sql" (user wants records/charts)
+   - Query mentions a year (e.g., "2020", "2020-2023", "last 3 years", "this year")
+   - Query does NOT ask for "all records", "give me all records", "show all records", "all data", or "everything"
+   - Query does NOT already mention "group by"
+   
+   REFINEMENT LOGIC:
+   - If query mentions a SINGLE year (e.g., "2020", "in 2021", "this year") → add "group by month" (but ONLY if the selected tables have a "month" column, otherwise use "group by year")
+   - If query mentions MULTIPLE years or a YEAR RANGE (e.g., "2020 to 2023", "2020-2023", "from 2020 to 2023", "last 3 years", "between 2020 and 2023") → add "group by year"
+   - Add the aggregation hint naturally to the query (e.g., "show me hospitalizations in 2020 group by month" or "hospitalizations from 2020 to 2023 group by year")
+   
+   REFINEMENT RULES:
+   - DO NOT change any other part of the query - only add the aggregation hint
+   - Use the user's exact wording for everything else
+   - Check if selected tables have a "month" column before deciding "group by month"
+   - If refinement is NOT needed (conditions not met) or query_type is "semantic_text", return the original query unchanged in "refined_query"
+
 Return ONLY JSON like:
 {{
   "query_type": "sql" | "semantic_text",
   "selected_tables": ["table1", "table2"] or ["all"],
   "needs_visualisation": true | false,
-  "reasoning": "brief explanation"
+  "reasoning": "brief explanation",
+  "refined_query": "<original query, or refined query with 'group by month' or 'group by year' added if refinement conditions are met>"
 }}
 
 """
@@ -309,7 +304,7 @@ Return ONLY JSON like:
             print("  ✅ Received response from OpenAI")
         except asyncio.TimeoutError:
             print("  ⚠️  OpenAI request timed out after 30 seconds, defaulting to SQL")
-            return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False, None
+            return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False, None, query
         
         # --- Parse LLM Response ---
         raw_json = response.choices[0].message.content
@@ -321,7 +316,7 @@ Return ONLY JSON like:
         if query_type not in ["sql", "semantic_text"]:
             print(f"⚠️  Warning: Invalid query_type '{query_type}', defaulting to 'sql'")
             print("-"*80 + "\n")
-            return "sql", [t["table_name"] for t in available_tables], False, None
+            return "sql", [t["table_name"] for t in available_tables], False, None, query
         
         # Get selected tables
         selected_tables_raw = result.get("selected_tables", [])
@@ -387,11 +382,19 @@ Return ONLY JSON like:
                 error_message = f"The requested dataset does not contain the field: **{requested_column}**."
                 print(f"❌ Post-validation failed: {error_message}")
                 print("-"*80 + "\n")
-                return query_type, selected_tables, needs_visualisation, error_message
+                return query_type, selected_tables, needs_visualisation, error_message, query
         else:
             print(f"🔍 Post-validation: No column keywords found in query: '{query_lower}'")
         
         print("-"*80 + "\n")
+        
+        # Get refined query from LLM response
+        refined_query = result.get("refined_query", query)
+        if refined_query and refined_query.strip() != query.strip():
+            print(f"  ✨ Query refined by LLM: {refined_query}")
+        else:
+            refined_query = query
+            print(f"  ℹ️  Query not refined (using original)")
         
         # CRITICAL: If user specified a specific dataset/table, validate column exists BEFORE allowing table switch
         original_query_lower = query.lower()
@@ -439,7 +442,7 @@ Return ONLY JSON like:
                     if requested_col_normalized not in columns_lower:
                         # Column doesn't exist in specified table - return error
                         error_message = f"The requested dataset does not contain the field: **{requested_column}**."
-                        return query_type, selected_tables, needs_visualisation, error_message
+                        return query_type, selected_tables, needs_visualisation, error_message, query
         
         # Check if reasoning indicates a column doesn't exist (fallback if post-validation didn't catch it)
         reasoning_lower = reasoning.lower()
@@ -459,9 +462,9 @@ Return ONLY JSON like:
             else:
                 error_message = "The requested dataset does not contain the requested field."
             
-            return query_type, selected_tables, needs_visualisation, error_message
+            return query_type, selected_tables, needs_visualisation, error_message, refined_query
         else:
-            return query_type, selected_tables, needs_visualisation, None
+            return query_type, selected_tables, needs_visualisation, None, refined_query
         
     except Exception as e:
         print(f"❌ Error in query analysis: {e}")
@@ -469,4 +472,4 @@ Return ONLY JSON like:
         traceback.print_exc()
         print("-"*80 + "\n")
         # Default to SQL with all tables for safety
-        return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False, None
+        return "sql", [t["table_name"] for t in available_tables] if available_tables else [], False, None, query
