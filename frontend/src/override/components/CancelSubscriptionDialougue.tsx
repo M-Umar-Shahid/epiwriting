@@ -45,9 +45,9 @@ export default function CancelSubscriptionDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={`rounded-2xl border ${
-          theme === "dark" ? "bg-zinc-900 border-zinc-800" : "bg-white border-gray-200"
-        }`}
+        className={`rounded-2xl border 
+          bg-white border-gray-200
+        `}
       >
         <DialogHeader>
           <DialogTitle className="text-center text-lg font-semibold">

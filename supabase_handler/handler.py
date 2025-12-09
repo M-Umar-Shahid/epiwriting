@@ -8,11 +8,13 @@ import asyncio
 from typing import List, Dict, Any
 import re
 import pandas as pd
+import traceback
 from utils.chart_utils import create_chart
 from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
 from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
+from services.db_service import get_db_pool
 from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
 from utils.prompts import get_base_system_prompt
 import json
@@ -61,101 +63,7 @@ async def handle_supabase_query(
         from supabase_handler.table_discovery import discover_tables_for_disease
         available_tables = discover_tables_for_disease(disease_name)
 
-        # Store original query before any refinement
-        # original_query = query
-
-        # Optional pre-step: refine user query using LLM with column context
-        async def _llm_improve_user_query(q: str, tables_ctx: list[dict], openai_service) -> str | None:
-            """
-            Refines the user query ONLY when:
-            - The query involves years/yearly time ranges, AND
-            - The user is requesting data/records (not textual studies/explanations)
-
-            It ONLY adds missing aggregation context:
-            - If a single year is mentioned → group by month (if month column exists)
-            - If multiple years or year ranges are mentioned → group by year
-
-            Otherwise: returns the original query WITHOUT modification.
-            """
-
-            try:
-                # ----------------------------------------------------
-                # 1. Extract table columns
-                # ----------------------------------------------------
-                table_columns = {
-                    (t.get("table_name") or t.get("schema_name") or "unknown"): (t.get("columns") or [])
-                    for t in tables_ctx or []
-                }
-
-                # ----------------------------------------------------
-                # 2. Ask LLM to ONLY add aggregation guidance
-                # ----------------------------------------------------
-                prompt = {
-                    "role": "user",
-                    "content": f"""
-        You are a minimal query refinement assistant. ONLY refine the query 
-        to clarify aggregation level when the user references years.
-
-        Rules:
-        - Do NOT rewrite the whole query.
-        - Do NOT change field values or introduce lowercase/no-diacritics rules.
-        - Do NOT change table or column names.
-        - Do NOT invent columns.
-        - Only decide:
-        * "group by year"
-        * OR "group by month" (if a 'month' column exists)
-        - Use the user's exact wording.
-        - Never alter meaning.
-        - If multiple years or year ranges are mentioned → add "group by year"
-        - If a single year is mentioned → add "group by month" (only if the month column exists)
-        - If the query already expresses aggregation → return it unchanged.
-
-        Return ONLY JSON:
-        {{
-        "refined_query": "<the minimally refined query>"
-        }}
-
-        USER QUERY:
-        {q}
-
-        AVAILABLE TABLE COLUMNS:
-        {json.dumps(table_columns)}
-        """
-                }
-
-                resp = await openai_service.client.chat.completions.create(
-                    model="gpt-5-nano",
-                    messages=[prompt],
-                    response_format={"type": "json_object"}
-                )
-
-                raw = resp.choices[0].message.content or "{}"
-                obj = json.loads(raw)
-                refined = obj.get("refined_query")
-
-                # Fallback to original if invalid
-                if not isinstance(refined, str) or not refined.strip():
-                    return q
-
-                return refined.strip()
-
-            except Exception as e:
-                print(f"⚠️  LLM query refinement failed: {e}")
-                return q
-
-    
-
-
-        
-        refined_query = await _llm_improve_user_query(query, available_tables, openai_service)
-        if refined_query:
-            print(f"  ✨ Refined query: {refined_query}")
-            print("="*80 + "\n")
-            # Use refined query for table selection analysis
-            query = refined_query
-        
-
-        query_type, selected_tables, needs_visualization, column_error_reasoning = await analyze_query_type(
+        query_type, selected_tables, needs_visualization, column_error_reasoning, refined_query = await analyze_query_type(
             query, 
             disease_name=disease_name,
             available_tables=available_tables,
@@ -163,6 +71,11 @@ async def handle_supabase_query(
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
+        
+        # Use refined query for SQL execution if refinement was applied
+        if refined_query and refined_query != query:
+            print(f"  ✨ Using refined query: {refined_query}")
+            query = refined_query
 
         # Check if query analyzer detected a missing column issue
         if column_error_reasoning:
@@ -245,7 +158,6 @@ async def handle_supabase_query(
                             print("⚠️  Narrative generation failed - no narrative to display")
                     except Exception as e:
                         print(f"❌ Error in narrative generation flow: {e}")
-                        import traceback
                         traceback.print_exc()
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
@@ -275,12 +187,18 @@ async def handle_supabase_query(
                 msg = cl.Message(content="")
                 await msg.send()
 
+                # Build messages for the fallback response
+                system_prompt = f"You are a helpful assistant that provides information about medical data. If no specific data is found, provide a helpful explanation based on general knowledge But make sure to stay in the context of the disease {disease_name}"
+                messages = [
+                    build_system_message(system_prompt),
+                    build_user_message(query)
+                ]
+
                 stream = await openai_service.stream_chat_completion(
                     messages=messages,
                     model="gpt-5-nano",
-                max_completion_tokens=8000,  # Increased for more detailed responses
+                    max_completion_tokens=8000,  # Increased for more detailed responses
                     temperature=0.2,
-                
                 )
                 
                 async for part in stream:
@@ -315,19 +233,64 @@ async def handle_supabase_query(
             else:
                 context = "No context was found in the database."
             
-            # Hardcoded list of all available datasets for Crohn's Disease
-            dataset_names = [
-                'EW Hospitalizations',
-                'EW ANS Hospitalizations',
-                'EW Outpatients',
-                'EW Out Specialty',
-                'EW Outpatients Drug Distribution'
-            ]
+            # Dynamically get dataset names from available tables
+            # Map schema names to display names
+            schema_to_display_name = {
+                "hospitalizations": "EW Hospitalizations",
+                "ans_hospitalizations": "EW ANS Hospitalizations",
+                "outpatients": "EW Outpatients",
+                "out_specialty": "EW Out Specialty",
+                "outpatients_drug_distribution": "EW Outpatients Drug Distribution"
+            }
+            
+            # Get unique dataset names from available tables
+            dataset_names = []
+            if available_tables:
+                seen_schemas = set()
+                for table_info in available_tables:
+                    schema_name = table_info.get("schema_name", "")
+                    if schema_name and schema_name not in seen_schemas:
+                        display_name = schema_to_display_name.get(schema_name, f"EW {schema_name.replace('_', ' ').title()}")
+                        dataset_names.append(display_name)
+                        seen_schemas.add(schema_name)
+            
+            # Fallback to default datasets if none found
+            if not dataset_names:
+                dataset_names = [
+                    'EW Hospitalizations',
+                    'EW ANS Hospitalizations',
+                    'EW Outpatients',
+                    'EW Out Specialty',
+                    'EW Outpatients Drug Distribution'
+                ]
             
             datasets_text = "\n".join([f"- **{ds}**" for ds in dataset_names])
             
+            # Try to get prompt from database first, then fallback to function
+            base_prompt = None
+            if disease_name:
+                try:
+                    pool = await get_db_pool()
+                    query = """
+                        SELECT disease."systemPrompt" FROM "Disease" disease
+                        WHERE lower(disease.name) = lower($1)
+                        LIMIT 1
+                    """
+                    async with pool.acquire() as conn:
+                        row = await conn.fetchrow(query, disease_name)
+                        if row and row.get("systemPrompt"):
+                            base_prompt = row.get("systemPrompt")
+                            print(f"✅ Found prompt in database for '{disease_name}'")
+                except Exception as e:
+                    print(f"⚠️  Warning: failed to fetch system prompt from database for '{disease_name}': {e}")
+            
+            # Fallback to default prompt if not found in database
+            if not base_prompt:
+                base_prompt = get_base_system_prompt()
+                if disease_name:
+                    print(f"ℹ️  Using default system prompt (no database prompt found) for '{disease_name}'")
+            
             # Build system prompt with base prompt, date context, and formatted sections
-            base_prompt = get_base_system_prompt()
             system_prompt = f"""{base_prompt}
 
 CURRENT DATE CONTEXT:
@@ -341,12 +304,12 @@ Chat history:
 
 Current user query: {query}
 
-- **Available Datasets**: The following datasets are available for Crohn's Disease:
+- **Available Datasets**: The following datasets are available for {disease_name}:
 {datasets_text}
 
 Context from RAG: {context}
 **IMPORTANT: The following records are provided FOR CONTEXT from the datasets listed above, use them if the query demands it else dont.**
-- **Disease**: Crohn's disease. Only answer from this disease only
+- **Disease**: {disease_name}. Only answer from this disease only
 
 ## RESPONSE DETAIL REQUIREMENTS - CRITICAL:
 
@@ -362,7 +325,7 @@ Context from RAG: {context}
    - **Content to include:**
      - Plain language explanation of what the procedure/concept is
      - How it's used in practice (with practical details)
-     - Why it matters in Crohn's disease context
+     - Why it matters in {disease_name} context
      - Practical examples and real-world applications
      - Brief mention of how it appears in datasets (not detailed analysis)
    - **CRITICAL - DO NOT include:**
@@ -426,7 +389,7 @@ Context from RAG: {context}
             loading_msg.content = "Preparing response for your query..."
             await loading_msg.update()
             
-            system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
+            system_prompt = f"""You are a helpful assistant that provides information about {disease_name} disease data from multiple datasets.
             If no data is found, explain this clearly to the user and tell the user either to rewrite the query or ask for a different question. Just write this **dont** suggest any alternate explanation
             or suggest any alternative queries.Just say I cant find records for this query """
             

@@ -24,7 +24,7 @@ from supabase import create_client, Client
 from dotenv import load_dotenv
 from tqdm import tqdm
 import time
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 import unicodedata
 
 # Load environment variables
@@ -41,7 +41,9 @@ BATCH_SIZE = 200  # Process embeddings in batches to avoid rate limits
 # Get the directory where this script is located
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
-DATA_DIR = os.path.join(PROJECT_ROOT, "data", "Crohn_s disease")
+# Backwards-compatible default data dir (Crohn's). Can be overridden via CLI.
+DEFAULT_DATA_SUBDIR = os.getenv("DATA_SUBDIR", "Crohn_s disease")
+DATA_BASE_DIR = os.getenv("DATA_DIR_BASE", os.path.join(PROJECT_ROOT, "data"))
 
 # Validate environment variables
 if not OPENAI_API_KEY:
@@ -55,11 +57,39 @@ if not SUPABASE_KEY:
 openai_client = OpenAI(api_key=OPENAI_API_KEY)
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# Data type configurations
+# Utilities to support multiple diseases (table prefixing and data-dir selection)
+def normalize_disease_name(disease_name: str) -> str:
+    """
+    Normalize disease name for table prefixing.
+    Examples:
+      "Crohn's Disease" -> "crohns"
+      "Hepatitis B" -> "hepatitis_b"
+      "Breast Cancer" -> "breast_cancer"
+      "Asthma" -> "asthma"
+    """
+    if not disease_name:
+        return ""
+    name = disease_name.lower().strip()
+    name = name.replace("'", "")
+    for suffix in [" disease", " cancer", " disorder", " syndrome", " condition"]:
+        if name.endswith(suffix):
+            name = name[: -len(suffix)].strip()
+    name = name.replace(" ", "_").replace("-", "_")
+    while "__" in name:
+        name = name.replace("__", "_")
+    return name.strip("_")
+
+
+def table_name_for(data_type: str, disease_prefix: str, table_suffix: str) -> str:
+    """Build table name: {disease_prefix}_{table_suffix}"""
+    return f"{disease_prefix}_{table_suffix}"
+
+
+# Data type configurations (table_suffix is combined with disease prefix at runtime)
 DATA_TYPE_CONFIGS = {
     'hospitalizations': {
-        'table_name': 'crohns_hospitalizations',
-        'csv_file': 'EW Hospitalizations - Doença de Crohn.csv',
+        'table_suffix': 'hospitalizations',
+        'csv_file': 'EW Hospitalizations - Doença de Alzheimer.csv',
         'embedding_column': 'procedure_embedding',
         'field_mapping': {
             'Year': {'db_field': 'year', 'type': 'int'},
@@ -78,8 +108,8 @@ DATA_TYPE_CONFIGS = {
         }
     },
     'outpatients': {
-        'table_name': 'crohns_outpatients',
-        'csv_file': 'EW Outpatients - Doença de Crohn.csv',
+        'table_suffix': 'outpatients',
+        'csv_file': 'EW Outpatients - Doença de Alzheimer.csv',
         'embedding_column': 'procedure_embedding',
         'field_mapping': {
             'Year': {'db_field': 'year', 'type': 'int'},
@@ -97,8 +127,8 @@ DATA_TYPE_CONFIGS = {
         }
     },
     'outpatients_drug_distribution': {
-        'table_name': 'crohns_outpatients_drug_distribution',
-        'csv_file': 'EW Outpatients Drug Distribution - Doença de Crohn.csv',
+        'table_suffix': 'outpatients_drug_distribution',
+        'csv_file': 'EW Outpatients Drug Distribution - Doença de Alzheimer.csv',
         'embedding_column': 'procedure_embedding',
         'field_mapping': {
             'Year': {'db_field': 'year', 'type': 'int'},
@@ -114,8 +144,8 @@ DATA_TYPE_CONFIGS = {
         }
     },
     'out_specialty': {
-        'table_name': 'crohns_out_specialty',
-        'csv_file': 'EW Out Specialty - Doença de Crohn.csv',
+        'table_suffix': 'out_specialty',
+        'csv_file': 'EW Out Specialty - Doença de Alzheimer.csv',
         'embedding_column': 'procedure_embedding',
         'field_mapping': {
             'Year': {'db_field': 'year', 'type': 'int'},
@@ -132,8 +162,8 @@ DATA_TYPE_CONFIGS = {
         }
     },
     'ans_hospitalizations': {
-        'table_name': 'crohns_ans_hospitalizations',
-        'csv_file': 'EW ANS Hospitalizations - Doença de Crohn.csv',
+        'table_suffix': 'ans_hospitalizations',
+        'csv_file': 'EW ANS Hospitalizations - Doença de Alzheimer.csv',
         'embedding_column': 'procedure_embedding',
         'field_mapping': {
             'Year': {'db_field': 'year', 'type': 'int'},
@@ -278,7 +308,7 @@ def prepare_record(
     return record
 
 
-def load_data(data_type: str, clear_table: bool = False):
+def load_data(data_type: str, disease: str, data_dir: str, clear_table: bool = False):
     """
     Main function to load CSV data into Supabase with embeddings.
     
@@ -292,13 +322,17 @@ def load_data(data_type: str, clear_table: bool = False):
         raise ValueError(f"Unknown data type: {data_type}. Available types: {available_types}")
     
     config = DATA_TYPE_CONFIGS[data_type]
-    table_name = config['table_name']
+    disease_prefix = normalize_disease_name(disease)
+    if not disease_prefix:
+        raise ValueError("Disease name could not be normalized. Please provide a valid disease.")
+
+    table_name = table_name_for(data_type, disease_prefix, config['table_suffix'])
     csv_file = config['csv_file']
     field_mapping = config['field_mapping']
     embedding_column = config['embedding_column']
     
     # Construct CSV file path
-    csv_file_path = os.path.join(DATA_DIR, csv_file)
+    csv_file_path = os.path.join(data_dir, csv_file)
     
     if not os.path.exists(csv_file_path):
         raise FileNotFoundError(f"CSV file not found: {csv_file_path}")
@@ -393,15 +427,13 @@ def load_data(data_type: str, clear_table: bool = False):
 def main():
     """Main entry point with command-line argument parsing."""
     parser = argparse.ArgumentParser(
-        description='Load Crohn\'s disease CSV data into Supabase with vector embeddings',
+        description='Load disease-specific CSV data into Supabase with vector embeddings',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python load_data.py --data-type hospitalizations
-  python load_data.py --data-type outpatients --clear-table
-  python load_data.py --data-type outpatients_drug_distribution
-  python load_data.py --data-type out_specialty
-  python load_data.py --data-type ans_hospitalizations
+  python load_data.py --data-type hospitalizations --disease "Crohn's Disease"
+  python load_data.py --data-type outpatients --disease Asthma --data-dir "./data/Asthma"
+  python load_data.py --data-type outpatients_drug_distribution --clear-table
 
 Available data types:
   - hospitalizations
@@ -421,6 +453,20 @@ Available data types:
     )
     
     parser.add_argument(
+        '--disease',
+        type=str,
+        default="Crohn's Disease",
+        help="Disease name for table prefixing (e.g., \"Crohn's Disease\", \"Asthma\")"
+    )
+    
+    parser.add_argument(
+        '--data-dir',
+        type=str,
+        default=None,
+        help='Path to directory containing the CSVs for this disease (defaults to data/<disease>)'
+    )
+    
+    parser.add_argument(
         '--clear-table',
         action='store_true',
         help='Clear the table before inserting new data (skips confirmation prompt)'
@@ -434,14 +480,32 @@ Available data types:
     
     args = parser.parse_args()
     
+    # Resolve data directory: keep Crohn's default for backward compatibility, otherwise use disease name
+    if args.data_dir:
+        data_dir = args.data_dir
+    else:
+        disease_prefix = normalize_disease_name(args.disease)
+        if disease_prefix == "crohns":
+            data_dir = os.path.join(DATA_BASE_DIR, DEFAULT_DATA_SUBDIR)
+        else:
+            # Try to use the raw disease string as folder name by default
+            data_dir = os.path.join(DATA_BASE_DIR, args.disease.replace(" ", "_"))
+
     if args.list_types:
         print("Available data types:")
         for data_type, config in DATA_TYPE_CONFIGS.items():
-            print(f"  - {data_type}: {config['table_name']} ({config['csv_file']})")
+            disease_prefix = normalize_disease_name(args.disease)
+            table_name = table_name_for(data_type, disease_prefix, config['table_suffix'])
+            print(f"  - {data_type}: {table_name} ({config['csv_file']})")
         return
     
     try:
-        load_data(args.data_type, clear_table=args.clear_table)
+        load_data(
+            args.data_type,
+            disease=args.disease,
+            data_dir=data_dir,
+            clear_table=args.clear_table
+        )
     except KeyboardInterrupt:
         print("\n\n⚠️  Process interrupted by user")
         sys.exit(1)
