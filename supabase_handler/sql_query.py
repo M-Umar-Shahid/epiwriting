@@ -34,9 +34,6 @@ def compute_aggregations(results: List[Dict[str, Any]], aggregations: Dict[str, 
     # If no metrics specified but aggregation is needed, auto-detect numeric columns
     if not metrics:
         # Exclude non-numeric columns and internal fields
-        # Note: "id" is excluded from auto-detection (summing IDs doesn't make sense)
-        # but can still be used for count if no other metrics are found
-        # Note: "year" is excluded from auto-detection (years are for grouping, not aggregation)
         excluded_cols = {"id", "year", "procedure_embedding", "text_representation", "created_at", "_is_aggregate", "_table_name"}
         
         # Find all numeric columns
@@ -55,8 +52,6 @@ def compute_aggregations(results: List[Dict[str, Any]], aggregations: Dict[str, 
                 except:
                     pass
         
-        # Create default metrics based on column names
-        # Priority: sum for count fields, avg for avg_* fields, sum for others
         metrics = []
         
         # Common count/sum fields (should be summed)

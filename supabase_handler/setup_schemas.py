@@ -1,11 +1,12 @@
 """
-Script to create all database schemas in Supabase.
+Script to create all database schemas in Supabase for a given disease.
 Run this before loading data.
 
 Usage:
-    python setup_schemas.py                    # Create all schemas
-    python setup_schemas.py --schema hospitalizations  # Create specific schema
-    python setup_schemas.py --list             # List all available schemas
+    python setup_schemas.py                                    # Create all schemas (default disease: Crohn's)
+    python setup_schemas.py --schema hospitalizations          # Create specific schema
+    python setup_schemas.py --disease "Hepatitis B"            # Create all schemas for another disease
+    python setup_schemas.py --list                             # List all available schemas (with dynamic table names)
 """
 
 import os
@@ -19,7 +20,7 @@ from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 load_dotenv()
 
 # Configuration
-DB_CONNECTION_STRING = os.getenv("DATABASE_URL")  # Direct PostgreSQL connection string
+DB_CONNECTION_STRING = os.getenv("DATABASE_INSERTION_URL") 
 
 # Schema files mapping
 SCHEMA_FILES = {
@@ -30,22 +31,60 @@ SCHEMA_FILES = {
     'ans_hospitalizations': 'schemas/ans_hospitalizations.sql',
 }
 
-# Table names for each schema
-TABLE_NAMES = {
-    'hospitalizations': 'crohns_hospitalizations',
-    'outpatients': 'crohns_outpatients',
-    'outpatients_drug_distribution': 'crohns_outpatients_drug_distribution',
-    'out_specialty': 'crohns_out_specialty',
-    'ans_hospitalizations': 'crohns_ans_hospitalizations',
+# Base table suffixes for each schema (prefixed per disease)
+TABLE_SUFFIXES = {
+    'hospitalizations': 'hospitalizations',
+    'outpatients': 'outpatients',
+    'outpatients_drug_distribution': 'outpatients_drug_distribution',
+    'out_specialty': 'out_specialty',
+    'ans_hospitalizations': 'ans_hospitalizations',
 }
 
 
-def create_schema(schema_name: str) -> bool:
+def normalize_disease_name(disease_name: str) -> str:
+    """
+    Normalize disease name for table prefixing.
+    Examples:
+      "Crohn's Disease" -> "crohns"
+      "Hepatitis B" -> "hepatitis_b"
+      "Breast Cancer" -> "breast_cancer"
+      "Alzheimer's Disease" or "Alzheimer_s disease" -> "alzheimer"
+    """
+    if not disease_name:
+        return ""
+    name = disease_name.lower().strip()
+    # Remove apostrophes
+    name = name.replace("'", "")
+    # Remove common suffixes like "'s", "'", "disease", "cancer", etc.
+    name = name.replace("'s", "").replace("'", "")
+    # Remove common suffixes
+    for suffix in [" disease", " cancer", " disorder", " syndrome", " condition"]:
+        if name.endswith(suffix):
+            name = name[: -len(suffix)].strip()
+    # Replace spaces and hyphens with underscores
+    name = name.replace(" ", "_").replace("-", "_")
+    # Handle cases like "alzheimer_s" → "alzheimer"
+    if name.endswith("_s"):
+        name = name[:-2]
+    # Collapse multiple underscores
+    while "__" in name:
+        name = name.replace("__", "_")
+    return name.strip("_")
+
+
+def table_name_for(schema_name: str, disease_prefix: str) -> str:
+    """Build table name: {disease_prefix}_{suffix}"""
+    suffix = TABLE_SUFFIXES.get(schema_name, schema_name)
+    return f"{disease_prefix}_{suffix}"
+
+
+def create_schema(schema_name: str, disease_prefix: str) -> bool:
     """
     Create a single schema in the database.
     
     Args:
         schema_name: Name of the schema to create
+        disease_prefix: normalized disease prefix used for table names
         
     Returns:
         True if successful, False otherwise
@@ -56,7 +95,7 @@ def create_schema(schema_name: str) -> bool:
         return False
     
     schema_file = SCHEMA_FILES[schema_name]
-    table_name = TABLE_NAMES[schema_name]
+    table_name = table_name_for(schema_name, disease_prefix)
     
     # Get the directory where this script is located
     SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -70,6 +109,9 @@ def create_schema(schema_name: str) -> bool:
         # Read schema SQL
         with open(schema_path, 'r', encoding='utf-8') as f:
             schema_sql = f.read()
+        
+        # Replace default prefix (crohns_) with the disease-specific prefix
+        schema_sql = schema_sql.replace("crohns_", f"{disease_prefix}_")
         
         print(f"\n📋 Creating schema: {schema_name}")
         print(f"   Table: {table_name}")
@@ -100,7 +142,7 @@ def create_schema(schema_name: str) -> bool:
         return False
 
 
-def create_all_schemas() -> bool:
+def create_all_schemas(disease_prefix: str) -> bool:
     """
     Create all schemas in the database.
     
@@ -114,7 +156,7 @@ def create_all_schemas() -> bool:
     failed_count = 0
     
     for schema_name in SCHEMA_FILES.keys():
-        if create_schema(schema_name):
+        if create_schema(schema_name, disease_prefix):
             success_count += 1
         else:
             failed_count += 1
@@ -130,30 +172,15 @@ def create_all_schemas() -> bool:
 
 def main():
     """Main entry point with command-line argument parsing."""
-    if not DB_CONNECTION_STRING:
-        print("⚠️  DATABASE_URL not found in environment variables")
-        print("\nTo create the schemas, you have three options:")
-        print("\nOption 1: Use Supabase Dashboard (Recommended for beginners)")
-        print("1. Go to your Supabase project dashboard")
-        print("2. Navigate to SQL Editor")
-        print("3. Copy and paste the contents of each schema file from schemas/ directory")
-        print("4. Run the SQL for each schema")
-        print("\nOption 2: Set DATABASE_URL environment variable")
-        print("Get your connection string from: Project Settings > Database > Connection string")
-        print("Format: postgresql://postgres:[PASSWORD]@[HOST]:[PORT]/postgres")
-        print("Then run this script again.")
-        print("\nOption 3: Use psql command line")
-        print("psql 'postgresql://postgres:[PASSWORD]@[HOST]:[PORT]/postgres' -f schemas/hospitalizations.sql")
-        sys.exit(1)
-    
     parser = argparse.ArgumentParser(
-        description='Create database schemas for Crohn\'s disease data',
+        description='Create database schemas for disease data',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python setup_schemas.py                    # Create all schemas
-  python setup_schemas.py --schema hospitalizations  # Create specific schema
-  python setup_schemas.py --list             # List all available schemas
+  python setup_schemas.py                                    # Create all schemas (default disease: Crohn's Disease)
+  python setup_schemas.py --schema hospitalizations          # Create specific schema
+  python setup_schemas.py --disease "Hepatitis B"            # Create schemas for Hepatitis B
+  python setup_schemas.py --list                             # List all available schemas
 
 Available schemas:
   - hospitalizations
@@ -175,22 +202,48 @@ Available schemas:
         action='store_true',
         help='List all available schemas and exit'
     )
+
+    parser.add_argument(
+        '--disease',
+        type=str,
+        default="Crohn's Disease",
+        help="Disease name (used as table prefix, e.g., \"Crohn's Disease\", \"Hepatitis B\")"
+    )
     
     args = parser.parse_args()
+
+    disease_prefix = normalize_disease_name(args.disease)
+
+    if not DB_CONNECTION_STRING:
+        print("⚠️  DATABASE_URL not found in environment variables")
+        print(f"Disease prefix: {disease_prefix}")
+        print("\nTo create the schemas, you have three options:")
+        print("\nOption 1: Use Supabase Dashboard (Recommended for beginners)")
+        print("1. Go to your Supabase project dashboard")
+        print("2. Navigate to SQL Editor")
+        print("3. Copy and paste the contents of each schema file from schemas/ directory")
+        print("4. Run the SQL for each schema (table names will auto-replace crohns_ with your disease prefix)")
+        print("\nOption 2: Set DATABASE_URL environment variable")
+        print("Get your connection string from: Project Settings > Database > Connection string")
+        print("Format: postgresql://postgres:[PASSWORD]@[HOST]:[PORT]/postgres")
+        print("Then run this script again.")
+        print("\nOption 3: Use psql command line")
+        print("psql 'postgresql://postgres:[PASSWORD]@[HOST]:[PORT]/postgres' -f schemas/hospitalizations.sql")
+        sys.exit(1)
     
     if args.list:
         print("Available schemas:")
         for schema_name, schema_file in SCHEMA_FILES.items():
-            table_name = TABLE_NAMES[schema_name]
+            table_name = table_name_for(schema_name, disease_prefix)
             print(f"  - {schema_name}: {table_name} ({schema_file})")
         return
     
     try:
         if args.schema:
-            success = create_schema(args.schema)
+            success = create_schema(args.schema, disease_prefix)
             sys.exit(0 if success else 1)
         else:
-            success = create_all_schemas()
+            success = create_all_schemas(disease_prefix)
             sys.exit(0 if success else 1)
     except KeyboardInterrupt:
         print("\n\n⚠️  Process interrupted by user")

@@ -8,6 +8,7 @@ import asyncio
 from typing import List, Dict, Any
 import re
 import pandas as pd
+import traceback
 from utils.chart_utils import create_chart
 from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
@@ -245,7 +246,6 @@ async def handle_supabase_query(
                             print("⚠️  Narrative generation failed - no narrative to display")
                     except Exception as e:
                         print(f"❌ Error in narrative generation flow: {e}")
-                        import traceback
                         traceback.print_exc()
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
@@ -275,12 +275,18 @@ async def handle_supabase_query(
                 msg = cl.Message(content="")
                 await msg.send()
 
+                # Build messages for the fallback response
+                system_prompt = f"You are a helpful assistant that provides information about medical data. If no specific data is found, provide a helpful explanation based on general knowledge But make sure to stay in the context of the disease {disease_name}"
+                messages = [
+                    build_system_message(system_prompt),
+                    build_user_message(query)
+                ]
+
                 stream = await openai_service.stream_chat_completion(
                     messages=messages,
                     model="gpt-5-nano",
-                max_completion_tokens=8000,  # Increased for more detailed responses
+                    max_completion_tokens=8000,  # Increased for more detailed responses
                     temperature=0.2,
-                
                 )
                 
                 async for part in stream:
@@ -315,14 +321,36 @@ async def handle_supabase_query(
             else:
                 context = "No context was found in the database."
             
-            # Hardcoded list of all available datasets for Crohn's Disease
-            dataset_names = [
-                'EW Hospitalizations',
-                'EW ANS Hospitalizations',
-                'EW Outpatients',
-                'EW Out Specialty',
-                'EW Outpatients Drug Distribution'
-            ]
+            # Dynamically get dataset names from available tables
+            # Map schema names to display names
+            schema_to_display_name = {
+                "hospitalizations": "EW Hospitalizations",
+                "ans_hospitalizations": "EW ANS Hospitalizations",
+                "outpatients": "EW Outpatients",
+                "out_specialty": "EW Out Specialty",
+                "outpatients_drug_distribution": "EW Outpatients Drug Distribution"
+            }
+            
+            # Get unique dataset names from available tables
+            dataset_names = []
+            if available_tables:
+                seen_schemas = set()
+                for table_info in available_tables:
+                    schema_name = table_info.get("schema_name", "")
+                    if schema_name and schema_name not in seen_schemas:
+                        display_name = schema_to_display_name.get(schema_name, f"EW {schema_name.replace('_', ' ').title()}")
+                        dataset_names.append(display_name)
+                        seen_schemas.add(schema_name)
+            
+            # Fallback to default datasets if none found
+            if not dataset_names:
+                dataset_names = [
+                    'EW Hospitalizations',
+                    'EW ANS Hospitalizations',
+                    'EW Outpatients',
+                    'EW Out Specialty',
+                    'EW Outpatients Drug Distribution'
+                ]
             
             datasets_text = "\n".join([f"- **{ds}**" for ds in dataset_names])
             
@@ -341,12 +369,12 @@ Chat history:
 
 Current user query: {query}
 
-- **Available Datasets**: The following datasets are available for Crohn's Disease:
+- **Available Datasets**: The following datasets are available for {disease_name}:
 {datasets_text}
 
 Context from RAG: {context}
 **IMPORTANT: The following records are provided FOR CONTEXT from the datasets listed above, use them if the query demands it else dont.**
-- **Disease**: Crohn's disease. Only answer from this disease only
+- **Disease**: {disease_name}. Only answer from this disease only
 
 ## RESPONSE DETAIL REQUIREMENTS - CRITICAL:
 
@@ -362,7 +390,7 @@ Context from RAG: {context}
    - **Content to include:**
      - Plain language explanation of what the procedure/concept is
      - How it's used in practice (with practical details)
-     - Why it matters in Crohn's disease context
+     - Why it matters in {disease_name} context
      - Practical examples and real-world applications
      - Brief mention of how it appears in datasets (not detailed analysis)
    - **CRITICAL - DO NOT include:**
@@ -426,7 +454,7 @@ Context from RAG: {context}
             loading_msg.content = "Preparing response for your query..."
             await loading_msg.update()
             
-            system_prompt = """You are a helpful assistant that provides information about Crohn's disease data from multiple datasets.
+            system_prompt = f"""You are a helpful assistant that provides information about {disease_name} disease data from multiple datasets.
             If no data is found, explain this clearly to the user and tell the user either to rewrite the query or ask for a different question. Just write this **dont** suggest any alternate explanation
             or suggest any alternative queries.Just say I cant find records for this query """
             
