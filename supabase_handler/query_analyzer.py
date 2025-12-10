@@ -221,7 +221,7 @@ Use "semantic_text" when:
 - The user wants to UNDERSTAND or LEARN about something (not just get raw data)
 - The user asks questions like: "what are the studies", "give me studies", "show me research", "tell me about"
 - The LLM must read text content from the DB to generate an answer
-- Examples: "can you give me the studies regarding outpatients", "show me case studies", "what research exists", "studies on hospitalizations"
+- Examples: "can you give me the studies regarding outpatients", "show me case studies", "what research exists", "studies on hospitalizations", "run with study number 4"
 
 IMPORTANT: Even if a table name is mentioned (e.g., "studies regarding outpatients"), if the query asks for "studies" or "research", it MUST use "semantic_text", NOT "sql".
 
@@ -278,6 +278,7 @@ Return ONLY JSON like:
 }}
 
 """
+
 
     try:
         messages = [
@@ -389,12 +390,18 @@ Return ONLY JSON like:
         print("-"*80 + "\n")
         
         # Get refined query from LLM response
-        refined_query = result.get("refined_query", query)
-        if refined_query and refined_query.strip() != query.strip():
-            print(f"  ✨ Query refined by LLM: {refined_query}")
+        # CRITICAL: Only refine query if query_type is "sql" - semantic_text queries should never be refined
+        if query_type == "sql":
+            refined_query = result.get("refined_query", query)
+            if refined_query and refined_query.strip() != query.strip():
+                print(f"  ✨ Query refined by LLM: {refined_query}")
+            else:
+                refined_query = query
+                print(f"  ℹ️  Query not refined (using original)")
         else:
+            # For semantic_text, always use original query (no refinement)
             refined_query = query
-            print(f"  ℹ️  Query not refined (using original)")
+            print(f"  ℹ️  Query not refined (semantic_text type - using original)")
         
         # CRITICAL: If user specified a specific dataset/table, validate column exists BEFORE allowing table switch
         original_query_lower = query.lower()
