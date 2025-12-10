@@ -271,13 +271,13 @@ async def handle_supabase_query(
             if disease_name:
                 try:
                     pool = await get_db_pool()
-                    query = """
+                    system_prompt_query = """
                         SELECT disease."systemPrompt" FROM "Disease" disease
                         WHERE lower(disease.name) = lower($1)
                         LIMIT 1
                     """
                     async with pool.acquire() as conn:
-                        row = await conn.fetchrow(query, disease_name)
+                        row = await conn.fetchrow(system_prompt_query, disease_name)
                         if row and row.get("systemPrompt"):
                             base_prompt = row.get("systemPrompt")
                             print(f"✅ Found prompt in database for '{disease_name}'")
@@ -290,28 +290,8 @@ async def handle_supabase_query(
                 if disease_name:
                     print(f"ℹ️  Using default system prompt (no database prompt found) for '{disease_name}'")
             
-            # Build system prompt with base prompt, date context, and formatted sections
+            # Keep system prompt static; move dynamic context to the user message
             system_prompt = f"""{base_prompt}
-
-CURRENT DATE CONTEXT:
-- Current date: {current_date.strftime('%Y-%m-%d')}
-- Current year: {current_year}
-- When user mentions "last year" or "last years", calculate from current year backwards
-- Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
-
-Chat history:
-{history_text if history_text else "No previous conversation history."}
-
-Current user query: {query}
-
-- **Available Datasets**: The following datasets are available for {disease_name}:
-{datasets_text}
-
-Context from RAG: {context}
-**IMPORTANT: The following records are provided FOR CONTEXT from the datasets listed above, use them if the query demands it else dont.**
-- **Disease**: {disease_name}. Only answer from this disease only
-
-## RESPONSE DETAIL REQUIREMENTS - CRITICAL:
 
 **QUERY TYPE DISTINCTION:**
 
@@ -351,11 +331,36 @@ Context from RAG: {context}
 - For general explanations: aim for 3-5 well-structured paragraphs with clear sections
 - For study explanations: aim for 5-8 paragraphs with full PICOT framework
 
-"""
+            **IMPORTANT: The following records are provided FOR CONTEXT from the datasets listed above, use them if the query demands it else dont.**
+            - **Disease**: {disease_name}. Only answer from this disease only
+
+            """
+
+            # Dynamic context lives in the user prompt
+            user_prompt = f"""
+            CURRENT DATE CONTEXT:
+            - Current date: {current_date.strftime('%Y-%m-%d')}
+            - Current year: {current_year}
+            - When user mentions "last year" or "last years", calculate from current year backwards
+            - Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
+
+            Context from RAG: {context}
+
+            **Available Datasets**: The following datasets are available for {disease_name}:
+            {datasets_text}
+
+            Chat history:
+            {history_text if history_text else "No previous conversation history."}
+
+            Current user query:
+            {query}
+
+        
+            """
 
             messages = [
                 build_system_message(system_prompt),
-                build_user_message(query)
+                build_user_message(user_prompt)
             ]
 
             msg = cl.Message(content="")
