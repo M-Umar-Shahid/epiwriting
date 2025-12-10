@@ -77,13 +77,6 @@ async def handle_supabase_query(
             print(f"  ✨ Using refined query: {refined_query}")
             query = refined_query
 
-        # Check if query analyzer detected a missing column issue
-        if column_error_reasoning:
-            print(f"❌ Column validation error detected in reasoning: {column_error_reasoning}")
-            await loading_msg.remove()
-            await cl.Message(content=f"**Information Not Available**\n\n{column_error_reasoning}\n\nPlease check the available fields in the dataset or try a different query.").send()
-            return
-
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
         
@@ -390,17 +383,63 @@ async def handle_supabase_query(
         # Step 3: Format results for LLM
         print(f"📝 Step 3: Formatting results... (Found {len(results)} records)")
         if not results:
-            print("⚠️  No results found, generating empty response message")
-            loading_msg.content = "Preparing response for your query..."
+            print("⚠️  No results found, analyzing reason...")
+            loading_msg.content = "Gathering information about available data..."
             await loading_msg.update()
             
+            # Get all available columns from selected tables
+            all_available_columns = []
+            table_columns_info = {}
+            for table_name in selected_tables:
+                table_info = next((t for t in available_tables if t.get("table_name") == table_name), {})
+                columns = table_info.get("columns", [])
+                if columns:
+                    table_columns_info[table_name] = columns
+                    all_available_columns.extend(columns)
+            
+            # Build column info for prompt
+            column_info = ""
+            if table_columns_info:
+                column_info = "\n\nAvailable columns in the queried dataset(s):\n"
+                for table_name, cols in table_columns_info.items():
+                    table_display = table_name.replace("_", " ").title()
+                    # Show key columns (limit to avoid too much text)
+                    key_cols = [c for c in cols if c.lower() in ["year", "state", "region", "month", "patients", "hospitalizations", "deaths"]]
+                    if key_cols:
+                        column_info += f"- {table_display}: {', '.join(key_cols[:10])}\n"
+            
+            # Single LLM call to analyze and generate response
             system_prompt = f"""You are a helpful assistant that provides information about {disease_name} disease data from multiple datasets.
-            If no data is found, explain this clearly to the user and tell the user either to rewrite the query or ask for a different question. Just write this **dont** suggest any alternate explanation
-            or suggest any alternative queries.Just say I cant find records for this query """
+
+When no data is found for a query, you need to:
+1. Analyze the user query to identify which database columns (fields) they are trying to filter by or reference
+2. Check if those columns exist in the available columns list
+3. Clearly explain the ACTUAL reason why no records were found
+4. If a column doesn't exist in the dataset, clearly state this as the PRIMARY reason
+5. Provide helpful suggestions on how to modify the query to find relevant data
+6. Be friendly and helpful, not just saying "I can't find records"
+
+CRITICAL: 
+- If the reason is that a column doesn't exist (e.g., query mentions "female" or "gender" but "gender" column doesn't exist), make this the PRIMARY explanation
+- Don't guess about years or other filters if the real issue is a missing column
+- Don't mention database queries, metadata, or technical column names in your response - speak naturally to the user"""
+            
+            user_message = f"""User query: "{query}"
+
+No data was found in the database matching this specific query.
+
+Available columns in the dataset:
+{', '.join(sorted(set(all_available_columns)))}
+{column_info}
+
+Please:
+1. Identify which columns from the query are being referenced (e.g., if query mentions "female", it's referencing "gender" column)
+2. Check if those columns exist in the available columns list above
+3. Provide a helpful response explaining why no data was found and how to modify the query"""
             
             messages = [
                 build_system_message(system_prompt),
-                build_user_message(f"User query: {query}\n\nNo data was found in the database for this query.")
+                build_user_message(user_message)
             ]
             
             msg = cl.Message(content="")

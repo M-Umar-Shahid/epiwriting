@@ -133,150 +133,115 @@ async def analyze_query_type(
     history_section = ""
     if chat_history and len(chat_history.strip()) > 0:
         history_section = f"""
-CONVERSATION HISTORY:
+## CONVERSATION HISTORY
 {chat_history}
-
 ---
-IMPORTANT: Use the conversation history to understand the context of the current query.
-- If the current query is a follow-up (e.g., "yes please", "show me", "more details"), 
-  interpret it based on the previous conversation context.
-- If the previous message was asking for examples or offering to show something, 
-  a response like "yes please" should be treated as accepting that offer, not as a generic SQL query.
-- Consider the intent from the conversation flow, not just the literal words of the current query.
-- However, if the current query is standalone and clear, use it directly without relying heavily on history.
-
 """
     
-    prompt = f"""Analyze the following user query and determine:
-1. The best query method (SQL vs semantic search)
-2. Which table(s) to query from
+    prompt = f"""You are a query analyzer for epidemiological datasets. Analyze the user query and return JSON with query_type, selected_tables, needs_visualisation, reasoning, and refined_query.
 
-{history_section}CURRENT DATE CONTEXT:
-- Current date: {current_date.strftime('%Y-%m-%d')}
-- Current year: {current_year}
-- When user says "last year" or "last years", calculate from current year backwards
-- Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
+{history_section}## CONTEXT
+- Today: {current_date.strftime('%Y-%m-%d')} | Year: {current_year}
+- "last N years" = {current_year - 3} to {current_year} (for N=4)
 
-Query: "{query}"
+## CURRENT QUERY
+"{query}"
 
-AVAILABLE TABLES:
+## AVAILABLE DATASETS
 {tables_section}
 
-CRITICAL TABLE SELECTION RULES:
+---
 
-1. **When user mentions a SPECIFIC dataset name** (e.g., "EW Hospitalizations", "EW Treatment", "EW Outpatients", "EW ANS Hospitalizations", "outspecialty", "out specialty"):
-   - Target ONLY that specific table
-   - Do NOT include other similar tables
-   - Do NOT switch to a different table even if the requested column doesn't exist in the specified table
-   - If the requested column doesn't exist in the specified table, indicate this in your reasoning
-   - Example: "show me EW Hospitalizations data" → target ONLY "hospitalizations" table, NOT "ans_hospitalizations"
-   - Example: "deaths from outspecialty" → target ONLY "crohns_out_specialty" table, even if "deaths" doesn't exist there
+## 1. QUERY TYPE DETERMINATION
 
-2. **When query asks for COUNT VALUES** (e.g., "number of patients", "number of hospitalizations", "total procedures"):
-   - If multiple tables have the same column name (e.g., "patients" exists in multiple tables):
-     - Choose ONLY ONE table based on query context
-     - Prefer the most specific table mentioned in the query
-     - If query mentions "hospitalizations" → use "hospitalizations" table (NOT ans_hospitalizations unless specifically mentioned)
-     - If query mentions "ANS" or "ANS hospitalizations" → use "ans_hospitalizations" table
-     - If query mentions "outpatients" → use "outpatients" table
-     - If query mentions "drug" or "medication" → use "outpatients_drug_distribution" table
-     - If query mentions "specialty" → use "out_specialty" table
+**"sql"** — User wants structured data:
+- Records, counts, totals, sums, averages, aggregations
+- Filtering by state, year, month, region
+- Keywords: "show records", "how many", "number of", "total", "count", "data from"
 
-3. **Differentiating Hospitalizations vs ANS Hospitalizations**:
-   - "hospitalizations" = Standard EW Hospitalizations dataset (PRIMARY hospitalization dataset)
-   - "ans_hospitalizations" = ANS (Agência Nacional de Saúde) Hospitalizations dataset (SEPARATE agency dataset)
-   - If query says "hospitalizations" without "ANS" → use "hospitalizations" table
-   - If query says "ANS hospitalizations" or "ANS" → use "ans_hospitalizations" table
-   - These are DIFFERENT datasets - do NOT mix them unless user explicitly asks for both
+**"semantic_text"** — User wants conceptual understanding:
+- Studies, research, case studies, explanations, summaries, insights
+- Keywords: "studies", "research", "tell me about", "explain", "what are the studies",, "run with study 5"
+- ALWAYS use semantic_text if query mentions "studies" or "research", even if a dataset is referenced
 
-4. **General query patterns**:
-   - Match query keywords to table descriptions and column names from the AVAILABLE TABLES section above
-   - If query mentions "procedure" or filters by procedure name: Look for tables with TEXT columns named "procedure" or "main_procedure" - use those tables
-   - If query mentions "specialty" or physician type: Look for tables with TEXT column named "specialty" - use those tables
-   - If query mentions "drug", "medication", "therapy": Look for tables with "drug" or related columns - use those tables
-   - If query mentions "hospitalizations", "admissions", "hospital stays", "inpatient": Match to tables with hospitalization-related columns
-   - If query mentions "outpatients", "outpatient", "consultations": Match to tables with outpatient-related columns
-    - If query mentions "ANS hospitalizations" or "ANS": target "ans_hospitalizations" table ONLY
-   - If query is generic (e.g., "show me data", "all records", "everything"): use ALL available tables
-   - If query doesn't specify dataset type: use ALL available tables for comprehensive results
+---
 
-5. **For count queries with ambiguous context**:
-   - When user asks "how many patients" without specifying table:
-     - If query mentions hospitalization context → use "hospitalizations" table
-     - If query mentions outpatient context → use "outpatients" table
-     - If completely ambiguous → return ALL tables and let the system search
+## 2. TABLE SELECTION RULES
 
-QUERY TYPE RULES - CRITICAL:
+**Priority Order:**
+1. **Explicit dataset mention** → Use ONLY that table (never switch even if column missing — flag in reasoning)
+2. **Contextual keywords** → Match to most relevant single table
+3. **Ambiguous/generic** → Use ALL tables
 
-Use "sql" ONLY when:
-- The user wants to DISPLAY records (raw data rows)
-- The user wants CALCULATIONS: "count", "total", "sum", "average", "avg", "number of", "how many"
-- The user wants FILTERING: by state, year, month, region, etc.
-- The user wants AGGREGATIONS: statistics, totals, averages, counts
-- Examples: "show me records", "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions", "records from São Paulo", "data from 2020"
+**Dataset Mapping:**
+| Keywords | Target Table |
+|----------|--------------|
+| "hospitalizations" (without ANS) | hospitalizations |
+| "ANS", "ANS hospitalizations" | ans_hospitalizations |
+| "outpatients", "consultations" | outpatients |
+| "drug", "medication", "therapy" | outpatients_drug_distribution |
+| "specialty", "outspecialty" | out_specialty |
+| "procedure" | tables with procedure/main_procedure column |
 
-Use "semantic_text" when:
-- The user asks for: "studies", "research", "case studies", "case study", "study", "studies regarding", "research on"
-- The user wants: explanations, summaries, conceptual details, comparisons, insights, analysis
-- The user wants to UNDERSTAND or LEARN about something (not just get raw data)
-- The user asks questions like: "what are the studies", "give me studies", "show me research", "tell me about"
-- The LLM must read text content from the DB to generate an answer
-- Examples: "can you give me the studies regarding outpatients", "show me case studies", "what research exists", "studies on hospitalizations"
+**Critical:** hospitalizations ≠ ans_hospitalizations — NEVER mix unless explicitly requested.
 
-IMPORTANT: Even if a table name is mentioned (e.g., "studies regarding outpatients"), if the query asks for "studies" or "research", it MUST use "semantic_text", NOT "sql".
+---
 
-EXAMPLES:
-- "can you give me the studies regarding outpatients" → semantic_text (asks for studies)
-- "show me case studies" → semantic_text (asks for case studies)
-- "studies on hospitalizations" → semantic_text (asks for studies)
-- "research on outpatients" → semantic_text (asks for research)
-- "give me records from outpatients" → sql (asks for records)
-- "show me outpatients data" → sql (asks for data/records)
-- "number of outpatients" → sql (asks for count/aggregation)
-- "count of outpatients in São Paulo" → sql (asks for count with filter)
-- "what are the studies" → semantic_text (asks for studies)
-- "tell me about outpatients" → semantic_text (asks for explanation/understanding)
+## 3. CONVERSATION HISTORY HANDLING
 
-2. Whether the user intends or requires a visualization.
-   A visualization is needed when:
-   - The user asks for charts, graphs, trends, plots, comparisons, distribution.
-   - The query implies a temporal trend (years/months over time).
-   - The query compares categories (states, regions, procedures).
-   - Visualization would better convey the answer.
-   - The query is exploratory and numeric.
+When history exists:
+- **Follow-up queries** ("yes please", "show me", "more details") → Interpret from prior context
+- **Accepting offers** → Treat as confirmation of previous suggestion
+- **Clear standalone queries** → Use directly without heavy reliance on history
 
-A visualization is NOT needed when:
-   - The user asks for a count, sum, single value, or single specific record.
-   - The output is textual/explanatory.
-   - The data requested is not chart-friendly.
+---
 
-3. **QUERY REFINEMENT** (CRITICAL - only if query_type is "sql"):
-   You MUST refine the query to add aggregation hints only when ALL of these conditions are met:
-   - query_type is "sql" (user wants records/charts)
-   - Query mentions a year (e.g., "2020", "2020-2023", "last 3 years", "this year")
-   - Query does NOT ask for "all records", "give me all records", "show all records", "all data", or "everything"
-   - Query does NOT already mention "group by"
-   
-   REFINEMENT LOGIC:
-   - If query mentions a SINGLE year (e.g., "2020", "in 2021", "this year") → add "group by month" (but ONLY if the selected tables have a "month" column, otherwise use "group by year")
-   - If query mentions MULTIPLE years or a YEAR RANGE (e.g., "2020 to 2023", "2020-2023", "from 2020 to 2023", "last 3 years", "between 2020 and 2023") → add "group by year"
-   - Add the aggregation hint naturally to the query (e.g., "show me hospitalizations in 2020 group by month" or "hospitalizations from 2020 to 2023 group by year")
-   
-   REFINEMENT RULES:
-   - DO NOT change any other part of the query - only add the aggregation hint
-   - Use the user's exact wording for everything else
-   - Check if selected tables have a "month" column before deciding "group by month"
-   - If refinement is NOT needed (conditions not met) or query_type is "semantic_text", return the original query unchanged in "refined_query"
+## 4. VISUALIZATION DETECTION
 
-Return ONLY JSON like:
+**needs_visualisation = true:**
+- Charts, graphs, trends, plots, comparisons, distributions
+- Temporal patterns (years/months over time)
+- Category comparisons (states, regions, procedures)
+
+**needs_visualisation = false:**
+- Single values, counts, sums
+- Textual/explanatory responses
+- Non-chart-friendly data
+
+---
+
+## 5. QUERY REFINEMENT (sql ONLY - NEVER refine semantic_text queries)
+
+**CRITICAL**: Only refine queries when query_type = "sql". If query_type = "semantic_text", return the original query unchanged in refined_query.
+
+The only change you can do in refining query is Add aggregation hints when ALL conditions met nnothing else should be done because chaning the user query is not allowed:
+- query_type = "sql" (MUST be sql, never semantic_text)
+- Query mentions year(s)
+- NOT requesting "all records" or "everything"
+- No existing "group by"
+
+**Logic:**
+- Single year (e.g., "2020") → append "group by month" (if month column exists, else "group by year")
+- Year range (e.g., "2020-2023", "last 3 years") → append "group by year"
+
+Preserve original query wording; only add aggregation hint.
+
+**If conditions NOT met OR query_type is "semantic_text":**
+- Return original query unchanged in refined_query
+
+---
+
+## OUTPUT FORMAT
+
+```json
 {{
   "query_type": "sql" | "semantic_text",
-  "selected_tables": ["table1", "table2"] or ["all"],
+  "selected_tables": ["table1"] or ["all"],
   "needs_visualisation": true | false,
   "reasoning": "brief explanation",
-  "refined_query": "<original query, or refined query with 'group by month' or 'group by year' added if refinement conditions are met>"
+  "refined_query": "original query (if semantic_text or conditions not met) OR refined query with group by hint (only if sql and conditions met)"
 }}
-
+```
 """
 
     try:
@@ -389,12 +354,18 @@ Return ONLY JSON like:
         print("-"*80 + "\n")
         
         # Get refined query from LLM response
-        refined_query = result.get("refined_query", query)
-        if refined_query and refined_query.strip() != query.strip():
-            print(f"  ✨ Query refined by LLM: {refined_query}")
+        # CRITICAL: Only refine query if query_type is "sql" - semantic_text queries should never be refined
+        if query_type == "sql":
+            refined_query = result.get("refined_query", query)
+            if refined_query and refined_query.strip() != query.strip():
+                print(f"  ✨ Query refined by LLM: {refined_query}")
+            else:
+                refined_query = query
+                print(f"  ℹ️  Query not refined (using original)")
         else:
+            # For semantic_text, always use original query (no refinement)
             refined_query = query
-            print(f"  ℹ️  Query not refined (using original)")
+            print(f"  ℹ️  Query not refined (semantic_text type - using original)")
         
         # CRITICAL: If user specified a specific dataset/table, validate column exists BEFORE allowing table switch
         original_query_lower = query.lower()
