@@ -15,7 +15,7 @@ from supabase_handler.sql_query import execute_sql_query
 from supabase_handler.semantic_search import execute_semantic_search
 from services.openai import get_openai_service
 from services.db_service import get_db_pool
-from utils.message_utils import build_system_message, build_user_message, manage_token_budget, format_chat_history
+from utils.message_utils import build_system_message, build_user_message, format_chat_history, count_text_tokens
 from utils.prompts import get_base_system_prompt
 import json
 
@@ -116,7 +116,8 @@ async def handle_supabase_query(
                     # Generate narrative from aggregate results (streaming)
                     narrative_generated = await generate_aggregate_narrative(
                         query=query,
-                        aggregate_results=aggregate_text
+                        aggregate_results=aggregate_text,
+                        chat_history=history_text
                     )
                     
                     if narrative_generated:
@@ -142,7 +143,8 @@ async def handle_supabase_query(
                             query=query,
                             insights=insights,
                             top_records=top_records,
-                            total_records=len(results)
+                            total_records=len(results),
+                            chat_history=history_text
                         )
                         
                         if narrative_generated:
@@ -891,7 +893,8 @@ def format_aggregate_results(results: List[Dict[str, Any]]) -> str:
 
 async def generate_aggregate_narrative(
     query: str,
-    aggregate_results: str
+    aggregate_results: str,
+    chat_history: str = ""
 ) -> bool:
     """
     Generate and stream a narrative response using GPT based on aggregate query results.
@@ -899,25 +902,29 @@ async def generate_aggregate_narrative(
     Args:
         query: Original user query
         aggregate_results: Formatted aggregate results text
+        chat_history: Formatted chat history string
         
     Returns:
         True if narrative was successfully generated and displayed, False otherwise
     """
     
     system_prompt = """You are a medical data analyst assistant. Analyze the provided aggregate query results to generate a clear, informative narrative response that:
-1. Directly answers the user's query using the aggregate data
+1. Directly answers the user's query using the aggregate data (considering chat history context)
 2. Highlights key numbers and statistics
 3. Provides context and interpretation
 4. Mentions that a detailed aggregate data table is shown below
 
-Keep the response concise (2-4 paragraphs) and focus on the specific numbers requested."""
+Keep the response concise (2-4 paragraphs) and focus on the specific numbers requested. Use the chat history to understand the conversation context."""
     
-    user_message = f"""User Query: "{query}"
-
-Aggregate Results:
-{aggregate_results}
-
-Generate a narrative response that directly answers the user's query using these aggregate results. Be specific with numbers and provide clear interpretation."""
+    user_message_parts = [f'User Query: "{query}"']
+    
+    if chat_history:
+        user_message_parts.append(f"Chat History:\n{chat_history}")
+    
+    user_message_parts.append(f"Aggregate Results:\n{aggregate_results}")
+    user_message_parts.append("Generate a narrative response that directly answers the user's query using these aggregate results. Be specific with numbers and provide clear interpretation.")
+    
+    user_message = "\n\n".join(user_message_parts)
     
     try:
         messages = [
@@ -951,41 +958,91 @@ async def generate_hybrid_narrative(
     query: str,
     insights: str,
     top_records: List[Dict[str, Any]],
-    total_records: int
+    total_records: int,
+    chat_history: str = ""
 ) -> bool:
     """
-    Generate and stream a narrative response using GPT based on insights and top records.
+    Generate and stream a narrative response using GPT based on insights, sample records, and chat history.
     
     Args:
         query: Original user query
         insights: Extracted insights from records
-        top_records: Top K records for context
+        top_records: All records (will be sampled)
         total_records: Total number of records found
+        chat_history: Formatted chat history string
         
     Returns:
         True if narrative was successfully generated and displayed, False otherwise
     """
     
-    # Format top records for context
-    records_text = format_record_list(top_records[:10])  # Limit to 10 for token efficiency
+    # Token budget management
+    # GPT-5-nano has a large context window, but we want to be conservative
+    # Reserve tokens for: system prompt (~500), query (~200), insights (~2000), chat history (~5000), records (variable)
+    MAX_TOTAL_TOKENS = 150000  # Conservative limit
+    RESERVED_TOKENS = 10000  # Reserve for system, query, and overhead
     
-    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights and sample records to generate a clear, informative narrative response that:
-1. Directly addresses the user's query
-2. Highlights key findings and patterns
-3. Provides context and interpretation
+    # Count tokens for fixed parts
+    query_tokens = count_text_tokens(query)
+    insights_tokens = count_text_tokens(insights)
+    history_tokens = count_text_tokens(chat_history) if chat_history else 0
+    
+    # Calculate available tokens for records
+    used_tokens = query_tokens + insights_tokens + history_tokens + RESERVED_TOKENS
+    available_tokens = MAX_TOTAL_TOKENS - used_tokens
+    
+    # Estimate tokens per record (roughly 50-100 tokens per record depending on fields)
+    # Use conservative estimate of 80 tokens per record
+    estimated_tokens_per_record = 80
+    max_records_by_tokens = max(10, (available_tokens // estimated_tokens_per_record))
+    
+    # Use a reasonable max (between 30-50 records typically)
+    max_records = min(50, max_records_by_tokens)
+    
+    # Sample records from start, middle, and end
+    sampled_records = sample_records_from_chunks(top_records, max_records=max_records)
+    
+    # Format sampled records
+    records_text = format_record_list(sampled_records)
+    records_tokens = count_text_tokens(records_text)
+    
+    # If still over budget, reduce further
+    total_estimated = used_tokens + records_tokens
+    if total_estimated > MAX_TOTAL_TOKENS:
+        # Reduce records proportionally
+        reduction_factor = (MAX_TOTAL_TOKENS - used_tokens) / records_tokens
+        new_max = max(10, int(len(sampled_records) * reduction_factor))
+        sampled_records = sample_records_from_chunks(top_records, max_records=new_max)
+        records_text = format_record_list(sampled_records)
+        records_tokens = count_text_tokens(records_text)
+    
+    # Build user message with all components
+    user_message_parts = [f'User Query: "{query}"']
+    
+    if chat_history:
+        user_message_parts.append(f"Chat History:\n{chat_history}")
+    
+    user_message_parts.append(f"Data Insights:\n{insights}")
+    
+    # Indicate sampling strategy
+    if len(sampled_records) < total_records:
+        user_message_parts.append(
+            f"Sample Records (showing {len(sampled_records)} representative records "
+            f"sampled from start, middle, and end of {total_records} total records):\n{records_text}"
+        )
+    else:
+        user_message_parts.append(
+            f"Records ({total_records} total):\n{records_text}"
+        )
+    
+    user_message = "\n\n".join(user_message_parts)
+    
+    system_prompt = """You are a medical data analyst assistant. Analyze the provided data insights, chat history, and sample records to generate a clear, informative narrative response that:
+1. Directly addresses the user's query (considering chat history context)
+2. Highlights key findings and patterns from the insights
+3. Provides context and interpretation based on the sample records
 4. Mentions that a detailed data table is shown below
 
-Keep the response concise (2-4 paragraphs) and focus on actionable insights."""
-    
-    user_message = f"""User Query: "{query}"
-
-Data Insights:
-{insights}
-
-Sample Records (showing top {len(top_records)} of {total_records} total records):
-{records_text}
-
-Generate a narrative response that explains what the data shows and answers the user's query. The full data table will be displayed below, so focus on interpretation and insights."""
+Keep the response concise (2-4 paragraphs) and focus on actionable insights. Use the chat history to understand the conversation context."""
     
     try:
         messages = [
@@ -993,7 +1050,14 @@ Generate a narrative response that explains what the data shows and answers the 
             build_user_message(user_message)
         ]
         
-        print(f"📤 Sending request to GPT-5-nano (insights: {len(insights)} chars, records: {len(top_records)})")
+        # Count final tokens
+        final_tokens = count_text_tokens(system_prompt) + count_text_tokens(user_message)
+        print(f"📤 Sending request to GPT-5-nano")
+        print(f"   - Query: {query_tokens} tokens")
+        print(f"   - Chat History: {history_tokens} tokens")
+        print(f"   - Insights: {insights_tokens} tokens")
+        print(f"   - Records ({len(sampled_records)} sampled): {records_tokens} tokens")
+        print(f"   - Total estimated: ~{final_tokens} tokens")
         
         # Create message for streaming
         msg = cl.Message(content="")
@@ -1014,7 +1078,59 @@ Generate a narrative response that explains what the data shows and answers the 
         
     except Exception as e:
         print(f"❌ Error generating narrative: {e}")
+        traceback.print_exc()
         return False
+
+
+def sample_records_from_chunks(results: List[Dict[str, Any]], max_records: int = 30) -> List[Dict[str, Any]]:
+    """
+    Sample records from start, middle, and end of the results list.
+    This provides a representative sample while staying within token limits.
+    
+    Args:
+        results: List of database records
+        max_records: Maximum number of records to return
+        
+    Returns:
+        List of sampled records
+    """
+    if not results:
+        return []
+    
+    total_records = len(results)
+    
+    # If we have fewer records than max, return all
+    if total_records <= max_records:
+        return results
+    
+    # Calculate how many records to take from each section
+    records_per_section = max_records // 3
+    
+    # Take records from start
+    start_records = results[:records_per_section]
+    
+    # Take records from middle
+    middle_start = total_records // 2 - records_per_section // 2
+    middle_end = middle_start + records_per_section
+    middle_records = results[middle_start:middle_end]
+    
+    # Take records from end
+    end_records = results[-records_per_section:]
+    
+    # Combine and return
+    sampled = start_records + middle_records + end_records
+    
+    # If we have room for more, fill from middle
+    remaining = max_records - len(sampled)
+    if remaining > 0 and total_records > len(sampled):
+        # Get additional records from middle area
+        additional_start = len(start_records)
+        additional_end = middle_start
+        if additional_end > additional_start:
+            additional = results[additional_start:additional_start + remaining]
+            sampled = start_records + additional + middle_records + end_records
+    
+    return sampled[:max_records]
 
 
 def format_record_list(results: List[Dict[str, Any]]) -> str:
