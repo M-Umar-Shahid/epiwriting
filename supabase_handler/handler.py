@@ -914,7 +914,13 @@ async def generate_aggregate_narrative(
 3. Provides context and interpretation
 4. Mentions that a detailed aggregate data table is shown below
 
-Keep the response concise (2-4 paragraphs) and focus on the specific numbers requested. Use the chat history to understand the conversation context."""
+Formatting rules (Markdown):
+- Use these sections in order: ## Key Numbers, ## Context & Interpretation, ## Data Coverage(use can  also change the section names according to the data)
+- Use short bullet points under each section
+- Bold the metric names (e.g., **Total hospitalizations:** 12,345)
+- Keep it tight but specific; avoid fluff
+
+Keep the response concise (2-4 paragraphs worth of content) and use the chat history to understand the conversation context."""
     
     user_message_parts = [f'User Query: "{query}"']
     
@@ -1042,7 +1048,14 @@ async def generate_hybrid_narrative(
 3. Provides context and interpretation based on the sample records
 4. Mentions that a detailed data table is shown below
 
-Keep the response concise (2-4 paragraphs) and focus on actionable insights. Use the chat history to understand the conversation context."""
+Formatting rules (Markdown):
+- Use these sections in order: ## Key Findings, ## Sample Evidence, ## Context & Next Steps
+- Use short bullet points under each section
+- Bold metric/field names (e.g., **Hospitalizations:** 12,345)
+- In Sample Evidence, reference what the sampled records show (do not list every row)
+- Keep it tight but specific; avoid fluff
+
+Keep the response concise (2-4 paragraphs worth of content) and use the chat history to understand the conversation context."""
     
     try:
         messages = [

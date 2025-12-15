@@ -261,6 +261,7 @@ A visualization is NOT needed when:
    - If query mentions a SINGLE year (e.g., "2020", "in 2021", "this year") → add "group by month" (but ONLY if the selected tables have a "month" column, otherwise use "group by year")
    - If query mentions MULTIPLE years or a YEAR RANGE (e.g., "2020 to 2023", "2020-2023", "from 2020 to 2023", "last 3 years", "between 2020 and 2023") → add "group by year"
    - Add the aggregation hint naturally to the query (e.g., "show me hospitalizations in 2020 group by month" or "hospitalizations from 2020 to 2023 group by year")
+   - You cannot change the query in any way, only add the aggregation hint
    
    REFINEMENT RULES:
    - DO NOT change any other part of the query - only add the aggregation hint
