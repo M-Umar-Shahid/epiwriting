@@ -9,6 +9,8 @@ from typing import List, Dict, Any
 import re
 import pandas as pd
 import traceback
+import os
+import glob
 from utils.chart_utils import create_chart
 from supabase_handler.query_analyzer import analyze_query_type
 from supabase_handler.sql_query import execute_sql_query
@@ -82,76 +84,118 @@ async def handle_supabase_query(
         
         # Step 2: Execute appropriate query
         if query_type == "sql":
-            print("📊 Step 2: Executing SQL query...")
-            loading_msg.content = "Processing your request..."
+            # NEW: Use OpenAI Code Interpreter on disease CSV files instead of running SQL
+            print("📊 Step 2: Executing Code Interpreter data analysis instead of SQL...")
+            loading_msg.content = "Running data analysis with OpenAI Code Interpreter..."
             await loading_msg.update()
-            
-            # Create status callback to update loading message
-            async def update_status(message: str):
-                loading_msg.content = message
-                await loading_msg.update()
-            
-            results = await execute_sql_query(
-                query, 
-                selected_tables=selected_tables, 
-                available_tables=available_tables,
-                status_callback=update_status
-            )
-            print(f"✅ SQL query executed. Results: {len(results)} records")
-            
-            # Check if results are aggregate results
-            is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
-            
-            # Step 2.5: Generate hybrid response (summary + narrative) if we have results
-            if results:
-                if is_aggregate:
-                    # Handle aggregate results - send to GPT with query
-                    print("📊 Step 2.5: Processing aggregate results...")
-                    loading_msg.content = "Thinking..."
+
+            # Resolve CSV files for this disease from the local data folder
+            data_files = get_disease_data_files(disease_name)
+            if not data_files:
+                print(f"⚠️ No CSV files found for disease '{disease_name}'. Falling back to SQL query.")
+
+                # Fallback to original SQL behavior if no files are found
+                async def update_status(message: str):
+                    loading_msg.content = message
                     await loading_msg.update()
-                    
-                    # Format aggregate results for GPT
-                    aggregate_text = format_aggregate_results(results)
-                    
-                    # Generate narrative from aggregate results (streaming)
-                    narrative_generated = await generate_aggregate_narrative(
-                        query=query,
-                        aggregate_results=aggregate_text
-                    )
-                    
-                    if narrative_generated:
-                        print("✅ Aggregate narrative generated and displayed")
-                else:
-                    # Regular results - extract insights and generate narrative
-                    print("🧠 Step 2.5: Generating hybrid response (summary + narrative)...")
-                    loading_msg.content = "Analyzing patterns and generating insights..."
-                    await loading_msg.update()
-                    
-                    try:
-                        # Extract insights from records
-                        insights = extract_insights_from_records(results)
-                        print(f"✅ Insights extracted: {len(insights)} characters")
-                        
-                        # Get top K records for context (limit to avoid token overflow)
-                        TOP_K_FOR_LLM = 1000
-                        top_records = results[:TOP_K_FOR_LLM]
-                        
-                        # Generate narrative response using GPT (streaming)
-                        print("📝 Calling GPT to generate narrative...")
-                        narrative_generated = await generate_hybrid_narrative(
+
+                results = await execute_sql_query(
+                    query,
+                    selected_tables=selected_tables,
+                    available_tables=available_tables,
+                    status_callback=update_status
+                )
+                print(f"✅ SQL query executed (fallback). Results: {len(results)} records")
+
+                # Preserve existing narrative flow in fallback case
+                is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
+                if results:
+                    if is_aggregate:
+                        print("📊 Step 2.5: Processing aggregate results (fallback)...")
+                        loading_msg.content = "Thinking..."
+                        await loading_msg.update()
+
+                        aggregate_text = format_aggregate_results(results)
+                        narrative_generated = await generate_aggregate_narrative(
                             query=query,
-                            insights=insights,
-                            top_records=top_records,
-                            total_records=len(results)
+                            aggregate_results=aggregate_text,
+                            chat_history=history_text
                         )
-                        
                         if narrative_generated:
-                            print("✅ Narrative response generated and displayed")
-                        else:
-                            print("⚠️  Narrative generation failed - no narrative to display")
-                    except Exception as e:
-                        print(f"❌ Error in narrative generation flow: {e}")
-                        traceback.print_exc()
+                            print("✅ Aggregate narrative generated and displayed (fallback)")
+                    else:
+                        print("🧠 Step 2.5: Generating hybrid response (fallback)...")
+                        loading_msg.content = "Analyzing patterns and generating insights..."
+                        await loading_msg.update()
+                        try:
+                            insights = extract_insights_from_records(results)
+                            print(f"✅ Insights extracted: {len(insights)} characters (fallback)")
+
+                            TOP_K_FOR_LLM = 1000
+                            top_records = results[:TOP_K_FOR_LLM]
+
+                            print("📝 Calling GPT to generate narrative (fallback)...")
+                            narrative_generated = await generate_hybrid_narrative(
+                                query=query,
+                                insights=insights,
+                                top_records=top_records,
+                                total_records=len(results),
+                                chat_history=history_text
+                            )
+                            if narrative_generated:
+                                print("✅ Narrative response generated and displayed (fallback)")
+                            else:
+                                print("⚠️ Narrative generation failed - no narrative to display (fallback)")
+                        except Exception as e:
+                            print(f"❌ Error in narrative generation flow (fallback): {e}")
+                            traceback.print_exc()
+            else:
+                # Build instructions for Code Interpreter
+                instructions = f"""
+                You are a senior medical data analyst using Code Interpreter (Python, pandas, stats).
+
+                TASK:
+                - Analyze the provided CSV files for the disease "{disease_name}".
+                - Answer the user's question: "{query}".
+                - Compute and report relevant summary statistics, trends over time, and any notable patterns.
+
+                FORMATTING (Markdown):
+                - Use sections: ## Key Metrics, ## Patterns & Trends, ## Outliers & Caveats, ## How This Answers the Question
+                - Use bullet points under each section
+                - Bold metric names and key labels.
+                """
+
+                result = await openai_service.run_code_interpreter_with_files(
+                    instructions=instructions,
+                    file_paths=data_files,
+                    model="gpt-4.1",
+                )
+
+                if not result or not result.get("text"):
+                    print("⚠️ Code Interpreter returned no analysis. Consider falling back to SQL in future.")
+                    loading_msg.content = "No analysis could be generated from the disease files."
+                    await loading_msg.update()
+                    await cl.Message(
+                        content="⚠️ I couldn't run the data analysis on the disease files. Please try rephrasing your question or contact support."
+                    ).send()
+                    return
+
+                # Stream/Send the analysis as the main answer
+                await loading_msg.remove()
+                await cl.Message(content=result["text"]).send()
+                
+                # Send any generated charts/images
+                if result.get("images"):
+                    for img_path in result["images"]:
+                        try:
+                            await cl.Message(
+                                content="📊 Generated Chart:",
+                                elements=[cl.Image(path=img_path, name="chart", display="inline")]
+                            ).send()
+                        except Exception as img_err:
+                            print(f"⚠️ Failed to send image {img_path}: {img_err}")
+                
+                return
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
             loading_msg.content = "Gathering relevant information..."
@@ -738,6 +782,44 @@ def format_results(results: List[Dict[str, Any]]) -> str:
         return summary
     else:
         return format_record_list(results)
+
+
+def get_disease_data_files(disease_name: str) -> List[str]:
+    """
+    Resolve local CSV files for a given disease to feed into Code Interpreter.
+
+    Convention:
+    - Data is stored under a top-level `data/` directory.
+    - Each disease has its own subfolder, e.g. `data/Asthma/...csv`.
+    - We collect all `.csv` files under that folder.
+
+    If no disease is provided or the folder does not exist, returns [].
+    """
+    if not disease_name:
+        return []
+
+    try:
+        # `handler.py` is in `supabase_handler/`, so project root is one level up
+        current_dir = os.path.dirname(__file__)
+        project_root = os.path.abspath(os.path.join(current_dir, ".."))
+        data_root = os.path.join(project_root, "data")
+
+        # Disease folder: e.g. data/Asthma, data/Crohns Disease, etc.
+        disease_dir = os.path.join(data_root, disease_name)
+
+        if not os.path.isdir(disease_dir):
+            print(f"ℹ️ Disease data directory not found: {disease_dir}")
+            return []
+
+        # Collect all CSVs under the disease folder (recursive)
+        pattern = os.path.join(disease_dir, "**", "*.csv")
+        csv_files = glob.glob(pattern, recursive=True)
+
+        print(f"✅ Found {len(csv_files)} CSV files for disease '{disease_name}' in {disease_dir}")
+        return csv_files
+    except Exception as e:
+        print(f"⚠️ Error resolving disease data files for '{disease_name}': {e}")
+        return []
 
 
 def extract_insights_from_records(results: List[Dict[str, Any]]) -> str:

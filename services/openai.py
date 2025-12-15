@@ -9,6 +9,7 @@ from utils.prompts import get_query_analysis_prompt, get_chart_generation_system
 from typing import Dict, Any, Optional, Tuple, List
 import json
 import base64
+import asyncio
 
 
 class OpenAIService:
@@ -17,13 +18,70 @@ class OpenAIService:
     def __init__(self):
         """Initialize OpenAI clients"""
         try:
+            # Async client for standard chat/completions, etc.
             self.client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-            # Simple synchronous client for image generation (works fine in async context)
+
+            # Synchronous client for images
             self.image_client = OpenAI(api_key=settings.OPENAI_API_KEY)
+            
+            # Synchronous client for Assistants v2 (requires beta header)
+            self.assistants_client = OpenAI(
+                api_key=settings.OPENAI_API_KEY,
+                default_headers={"OpenAI-Beta": "assistants=v2"}
+            )
         except Exception as e:
             print(f"Warning: Could not initialize OpenAI client: {e}")
             self.client = None
             self.image_client = None
+            self.assistants_client = None
+    
+    # ------------------------------------------------------------------
+    # Assistants (Code Interpreter) helpers
+    # ------------------------------------------------------------------
+
+    def create_code_interpreter_assistant(
+        self,
+        instructions: str = "You are a personal math tutor. When asked a question, write and run Python code to answer the question.",
+        name: str = "Math Tutor",
+        model: str = "gpt-4o",
+    ) -> Optional[str]:
+        """
+        Create an Assistant with the Code Interpreter tool, using the pattern:
+
+            from openai import OpenAI
+            client = OpenAI()
+
+            my_assistant = client.beta.assistants.create(
+                instructions="You are a personal math tutor. When asked a question, write and run Python code to answer the question.",
+                name="Math Tutor",
+                tools=[{"type": "code_interpreter"}],
+                model="gpt-4o",
+            )
+
+        Returns:
+            assistant_id (str) if created successfully, otherwise None.
+        """
+        if not self.assistants_client:
+            print("create_code_interpreter_assistant: Assistants v2 client is not available.")
+            return None
+
+        print(f"🔍 DEBUG: Client default headers: {self.assistants_client.default_headers}")
+        try:
+            client = self.assistants_client  # OpenAI() with assistants=v2 header
+            assistant = client.beta.assistants.create(
+                instructions=instructions,
+                name=name,
+                tools=[{"type": "code_interpreter"}],
+                model=model,
+            )
+            print(f"✅ Created assistant '{name}' with id: {assistant.id}")
+            return assistant.id
+        except Exception as e:
+            import traceback
+            print("❌ Error creating code-interpreter assistant:")
+            print(e)
+            print(traceback.format_exc())
+            return None
     
     async def is_available(self) -> bool:
         """Check if OpenAI client is available"""
@@ -373,7 +431,175 @@ Return the chart configuration now."""
         except Exception as e:
             print(f"Error generating image: {e}")
             return None
-    
+
+    async def run_code_interpreter_with_files(
+        self,
+        instructions: str,
+        file_paths: List[str],
+        model: str = "gpt-4o",
+    ) -> Optional[dict]:
+        """
+        Run OpenAI Code Interpreter / Data Analysis on one or more local files
+        using the Assistants API (Code Interpreter tool), leveraging
+        `create_code_interpreter_assistant` under the hood.
+
+        This:
+        - Creates (or reuses) an Assistant with the `code_interpreter` tool
+        - Uploads the given files with purpose="user_data"
+        - Creates a thread + run and waits for completion
+        - Returns a dict with text, images, and files, or None on error
+        
+        Returns:
+            Optional[dict]: {
+                "text": str (Markdown analysis),
+                "images": List[str] (paths to downloaded chart images),
+                "files": List[str] (other file IDs if any)
+            }
+        """
+        if not self.image_client:
+            print("run_code_interpreter_with_files: Sync OpenAI client is not available.")
+            return None
+
+        if not file_paths:
+            print("run_code_interpreter_with_files: No file paths provided.")
+            return None
+
+        # 1) Ensure we have an assistant configured for Code Interpreter
+        assistant_id = self.create_code_interpreter_assistant(
+            instructions=(
+                "You are a senior medical data analyst. "
+                "Use Code Interpreter (Python, pandas, statistics) to analyze attached CSVs "
+                "and answer questions clearly in Markdown."
+            ),
+            name="Disease Data Analyst",
+            model=model,
+        )
+        if not assistant_id:
+            print("run_code_interpreter_with_files: Failed to create code-interpreter assistant.")
+            return None
+
+        client = self.assistants_client  # sync OpenAI() client with assistants=v2 header
+
+        def _run() -> dict:
+            # 2) Upload files
+            file_ids: List[str] = []
+            for path in file_paths:
+                try:
+                    with open(path, "rb") as f:
+                        uploaded = client.files.create(file=f, purpose="user_data")
+                    file_ids.append(uploaded.id)
+                    print(f"✅ Uploaded {path} → {uploaded.id}")
+                except Exception as e:
+                    print(f"⚠️ Failed to upload {path}: {e}")
+
+            if not file_ids:
+                return {"text": "", "images": [], "files": []}
+
+            # 3) Create thread with instructions + file attachments
+            thread = client.beta.threads.create(
+                messages=[
+                    {
+                        "role": "user",
+                        "content": instructions,
+                        "attachments": [
+                            {"file_id": fid, "tools": [{"type": "code_interpreter"}]}
+                            for fid in file_ids
+                        ],
+                    }
+                ]
+            )
+
+            # 4) Create run and poll until completion
+            run = client.beta.threads.runs.create(
+                thread_id=thread.id,
+                assistant_id=assistant_id,
+            )
+
+            import time
+
+            while run.status in ("queued", "in_progress", "requires_action"):
+                time.sleep(1)
+                run = client.beta.threads.runs.retrieve(
+                    thread_id=thread.id,
+                    run_id=run.id,
+                )
+
+            if run.status != "completed":
+                print(f"⚠️ Assistant run ended with status: {run.status}")
+                return {"text": "", "images": [], "files": []}
+
+            # 5) Fetch messages and extract assistant text, images, and files
+            messages = client.beta.threads.messages.list(thread_id=thread.id)
+            text_parts: List[str] = []
+            image_file_ids: List[str] = []
+            other_file_ids: List[str] = []
+            
+            for msg in messages.data:
+                if msg.role != "assistant":
+                    continue
+                for block in msg.content:
+                    block_type = getattr(block, "type", "")
+                    
+                    if block_type == "text":
+                        text_obj = getattr(block, "text", None)
+                        if text_obj and getattr(text_obj, "value", ""):
+                            text_parts.append(text_obj.value)
+                    
+                    elif block_type == "image_file":
+                        image_file = getattr(block, "image_file", None)
+                        if image_file:
+                            file_id = getattr(image_file, "file_id", None)
+                            if file_id:
+                                image_file_ids.append(file_id)
+                                print(f"📊 Found chart/image: {file_id}")
+                    
+                    elif block_type == "file":
+                        file_obj = getattr(block, "file", None)
+                        if file_obj:
+                            file_id = getattr(file_obj, "file_id", None)
+                            if file_id:
+                                other_file_ids.append(file_id)
+                                print(f"📄 Found file: {file_id}")
+
+            # Download images
+            import tempfile
+            import os
+            downloaded_images: List[str] = []
+            
+            for img_id in image_file_ids:
+                try:
+                    # Retrieve file content
+                    content = client.files.content(img_id)
+                    
+                    # Save to temp file
+                    temp_dir = tempfile.gettempdir()
+                    img_path = os.path.join(temp_dir, f"chart_{img_id}.png")
+                    
+                    with open(img_path, "wb") as f:
+                        f.write(content.read())
+                    
+                    downloaded_images.append(img_path)
+                    print(f"✅ Downloaded chart to: {img_path}")
+                except Exception as e:
+                    print(f"⚠️ Failed to download image {img_id}: {e}")
+
+            # Return structured result
+            return {
+                "text": "\n\n".join(reversed(text_parts)) if text_parts else "",
+                "images": downloaded_images,
+                "files": other_file_ids,
+            }
+
+        try:
+            # Run the sync Assistants flow in a thread so callers can await it
+            result = await asyncio.to_thread(_run)
+            return result if result else None
+        except Exception as e:
+            import traceback
+            print(f"Error in run_code_interpreter_with_files: {e}")
+            print(traceback.format_exc())
+            return None
+
     async def stream_chat_completion(
         self,
         messages: list,
