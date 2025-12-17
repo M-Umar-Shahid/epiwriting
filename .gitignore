@@ -4,5 +4,5 @@ frontend/dist/
 frontend/node_modules/
 __pycache__/
 chainlit.md
-data/
+others-disease/
 .files/
