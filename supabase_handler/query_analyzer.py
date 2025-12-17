@@ -210,6 +210,8 @@ QUERY TYPE RULES - CRITICAL:
 
 Use "sql" when:
 - The user wants to DISPLAY records (raw data rows)
+- The user wants to get single or multiple charts or images in any case use sql
+- The user wants to get a analysis or research in any case use sql
 - The user wants to ANALYZE the data or get insights from the data
 - The user wants CALCULATIONS: "count", "total", "sum", "average", "avg", "number of", "how many"
 - The user wants FILTERING: by state, year, month, region, etc.

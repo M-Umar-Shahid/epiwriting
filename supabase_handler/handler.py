@@ -262,9 +262,10 @@ CRITICAL - RESPONSE STYLE:
 - Work through the analysis completely, then present ONLY the final results.
 - Act as if you already know the answer - present insights confidently.
 - If data has limitations, handle them silently and present what you found.
-- Create visualizations without announcing you're creating them.
-- DO NOT include <img> tags or image references in your text response.
-- Charts/images will be displayed separately - just describe findings in text.
+- Create visualizations using matplotlib/seaborn and save them with plt.savefig().
+- DO NOT include image markdown syntax ![alt](path) or sandbox paths in your text response.
+- Charts will be extracted and displayed separately.
+
 
 FORMATTING (Markdown):
 - Use sections: ## Key Metrics, ## Patterns & Trends, ## Data Details
@@ -288,30 +289,21 @@ FORMATTING (Markdown):
                     ).send()
                     return
 
-                # Stream the analysis as the main answer
+                # Clean and send the analysis
                 await loading_msg.remove()
                 
-                # Clean the text - remove broken image tags
+                # Remove markdown image references (they'll be displayed separately)
                 import re
-                full_text = result["text"]
-                # Remove <img> tags that reference "attachment" (these are broken inline images)
-                full_text = re.sub(r'<img[^>]*src=["\']attachment["\'][^>]*>', '', full_text)
-                # Remove any remaining empty lines from removed images
-                full_text = re.sub(r'\n\s*\n\s*\n', '\n\n', full_text)
+                text_content = result["text"]
+                # Remove ![alt](path) syntax
+                text_content = re.sub(r'!\[([^\]]*)\]\([^\)]*\)', '', text_content)
+                # Remove standalone image paths like "sandbox:/mnt/data/..."
+                text_content = re.sub(r'sandbox:/mnt/data/[^\s\)]+', '', text_content)
+                # Clean up extra blank lines
+                text_content = re.sub(r'\n\s*\n\s*\n+', '\n\n', text_content)
                 
-                # Create a new message for streaming
-                msg = cl.Message(content="")
-                await msg.send()
-                
-                # Stream the text character by character for smooth display
-                for i in range(0, len(full_text), 10):  # Send in chunks of 10 chars
-                    msg.content = full_text[:i+10]
-                    await msg.update()
-                    await asyncio.sleep(0.01)  # Small delay for streaming effect
-                
-                # Ensure final content is complete
-                msg.content = full_text
-                await msg.update()
+                if text_content.strip():
+                    await cl.Message(content=text_content).send()
                 
                 # Send any generated charts/images
                 if result.get("images"):

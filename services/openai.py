@@ -468,7 +468,9 @@ Return the chart configuration now."""
             instructions=(
                 "You are a senior medical data analyst. "
                 "Use Code Interpreter (Python, pandas, statistics) to analyze attached CSVs "
-                "and answer questions clearly in Markdown."
+                "and answer questions clearly in Markdown. "
+                "When creating visualizations, use matplotlib/seaborn and save with plt.savefig(). "
+                "Do NOT include image markdown or sandbox paths in your text response."
             ),
             name="Disease Data Analyst",
             model=model,
@@ -544,6 +546,26 @@ Return the chart configuration now."""
                         text_obj = getattr(block, "text", None)
                         if text_obj and getattr(text_obj, "value", ""):
                             text_parts.append(text_obj.value)
+                            
+                            # Check for file annotations in the text (images saved with plt.savefig)
+                            annotations = getattr(text_obj, "annotations", [])
+                            for annotation in annotations:
+                                ann_type = getattr(annotation, "type", "")
+                                print(f"📎 Found annotation type: {ann_type}")
+                                
+                                if ann_type == "file_path":
+                                    file_path_obj = getattr(annotation, "file_path", None)
+                                    if file_path_obj:
+                                        file_id = getattr(file_path_obj, "file_id", None)
+                                        if file_id:
+                                            # Check if it's an image file
+                                            file_name = getattr(annotation, "text", "").lower()
+                                            if any(ext in file_name for ext in ['.png', '.jpg', '.jpeg', '.gif', '.svg']):
+                                                image_file_ids.append(file_id)
+                                                print(f"📊 Found chart/image from annotation: {file_id}")
+                                            else:
+                                                other_file_ids.append(file_id)
+                                                print(f"📄 Found file from annotation: {file_id}")
                     
                     elif block_type == "image_file":
                         image_file = getattr(block, "image_file", None)
