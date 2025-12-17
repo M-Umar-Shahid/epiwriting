@@ -41,8 +41,8 @@ class OpenAIService:
 
     def create_code_interpreter_assistant(
         self,
-        instructions: str = "You are a personal math tutor. When asked a question, write and run Python code to answer the question.",
-        name: str = "Math Tutor",
+        instructions: str = "You are a senior medical data analyst using Code Interpreter (Python, pandas, stats). When asked a question, write and run Python code to answer the question.",
+        name: str = "Medical Data Analyst",
         model: str = "gpt-4o",
     ) -> Optional[str]:
         """
@@ -52,8 +52,8 @@ class OpenAIService:
             client = OpenAI()
 
             my_assistant = client.beta.assistants.create(
-                instructions="You are a personal math tutor. When asked a question, write and run Python code to answer the question.",
-                name="Math Tutor",
+                instructions="You are a senior medical data analyst using Code Interpreter (Python, pandas, stats). When asked a question, write and run Python code to answer the question.",
+                name="Medical Data Analyst",
                 tools=[{"type": "code_interpreter"}],
                 model="gpt-4o",
             )
@@ -65,9 +65,8 @@ class OpenAIService:
             print("create_code_interpreter_assistant: Assistants v2 client is not available.")
             return None
 
-        print(f"🔍 DEBUG: Client default headers: {self.assistants_client.default_headers}")
         try:
-            client = self.assistants_client  # OpenAI() with assistants=v2 header
+            client = self.assistants_client 
             assistant = client.beta.assistants.create(
                 instructions=instructions,
                 name=name,
@@ -539,6 +538,7 @@ Return the chart configuration now."""
                     continue
                 for block in msg.content:
                     block_type = getattr(block, "type", "")
+                    print(f"📦 Found content block type: {block_type}")
                     
                     if block_type == "text":
                         text_obj = getattr(block, "text", None)

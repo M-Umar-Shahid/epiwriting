@@ -208,8 +208,9 @@ CRITICAL TABLE SELECTION RULES:
 
 QUERY TYPE RULES - CRITICAL:
 
-Use "sql" ONLY when:
+Use "sql" when:
 - The user wants to DISPLAY records (raw data rows)
+- The user wants to ANALYZE the data or get insights from the data
 - The user wants CALCULATIONS: "count", "total", "sum", "average", "avg", "number of", "how many"
 - The user wants FILTERING: by state, year, month, region, etc.
 - The user wants AGGREGATIONS: statistics, totals, averages, counts

@@ -5,7 +5,7 @@ Routes between SQL and semantic search based on query analysis
 
 import chainlit as cl
 import asyncio
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import re
 import pandas as pd
 import traceback
@@ -64,6 +64,41 @@ async def handle_supabase_query(
         # Discover available tables for this disease
         from supabase_handler.table_discovery import discover_tables_for_disease
         available_tables = discover_tables_for_disease(disease_name)
+        
+        # Get dataset metadata for intelligent selection
+        data_files = get_disease_data_files(disease_name)
+        available_datasets = []
+        
+        if data_files:
+            for idx, file_path in enumerate(data_files):
+                try:
+                    df_sample = pd.read_csv(file_path, nrows=0)
+                    file_name = file_path.split('/')[-1]
+                    columns = df_sample.columns.tolist()
+                    
+                    # Determine dataset type from file name
+                    file_lower = file_name.lower()
+                    if 'ans' in file_lower and 'hospital' in file_lower:
+                        dataset_type = "ANS Hospitalizations (emergency/urgent inpatient admissions)"
+                    elif 'hospital' in file_lower:
+                        dataset_type = "Hospitalizations (general inpatient admissions)"
+                    elif 'outpatient' in file_lower and 'drug' in file_lower:
+                        dataset_type = "Outpatient Drug Distribution (medication prescriptions)"
+                    elif 'outpatient' in file_lower and 'specialty' in file_lower:
+                        dataset_type = "Outpatient Specialty Care (specialist visits)"
+                    elif 'outpatient' in file_lower:
+                        dataset_type = "Outpatients (ambulatory/clinic visits)"
+                    else:
+                        dataset_type = "General medical data"
+                    
+                    available_datasets.append({
+                        'index': idx,
+                        'description': dataset_type,
+                        'columns': columns,
+                        'file_path': file_path
+                    })
+                except Exception as e:
+                    print(f"⚠️ Could not read metadata from {file_path}: {e}")
 
         query_type, selected_tables, needs_visualization, column_error_reasoning, refined_query = await analyze_query_type(
             query, 
@@ -73,12 +108,12 @@ async def handle_supabase_query(
         )
         print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
-        
+        print(f"✅ Available datasets: {len(available_datasets) if available_datasets else 0}")
+
         # Use refined query for SQL execution if refinement was applied
         if refined_query and refined_query != query:
             print(f"  ✨ Using refined query: {refined_query}")
             query = refined_query
-
         # Track if we generated a narrative (for hybrid queries)
         narrative_generated = False
         
@@ -86,7 +121,7 @@ async def handle_supabase_query(
         if query_type == "sql":
             # NEW: Use OpenAI Code Interpreter on disease CSV files instead of running SQL
             print("📊 Step 2: Executing Code Interpreter data analysis instead of SQL...")
-            loading_msg.content = "Running data analysis with OpenAI Code Interpreter..."
+            loading_msg.content = "Thinking..."
             await loading_msg.update()
 
             # Resolve CSV files for this disease from the local data folder
@@ -150,24 +185,97 @@ async def handle_supabase_query(
                             print(f"❌ Error in narrative generation flow (fallback): {e}")
                             traceback.print_exc()
             else:
-                # Build instructions for Code Interpreter
-                instructions = f"""
-                You are a senior medical data analyst using Code Interpreter (Python, pandas, stats).
+                # Map selected tables to corresponding CSV files
+                def map_table_to_dataset(table_name: str, available_datasets: List[Dict]) -> Optional[Dict]:
+                    """Map database table name to corresponding CSV dataset"""
+                    table_lower = table_name.lower()
+                    
+                    # Extract key terms from table name
+                    for ds in available_datasets:
+                        file_lower = ds['file_path'].lower()
+                        desc_lower = ds['description'].lower()
+                        
+                        # Check if table type matches dataset type
+                        if 'ans' in table_lower and 'hospital' in table_lower:
+                            if 'ans' in file_lower and 'hospital' in file_lower:
+                                return ds
+                        elif 'hospital' in table_lower:
+                            if 'hospital' in file_lower and 'ans' not in file_lower:
+                                return ds
+                        elif 'outpatient' in table_lower:
+                            if 'drug' in table_lower and 'drug' in file_lower:
+                                return ds
+                            elif 'specialty' in table_lower and 'specialty' in file_lower:
+                                return ds
+                            elif 'outpatient' in file_lower and 'drug' not in file_lower and 'specialty' not in file_lower:
+                                return ds
+                    
+                    return None
+                
+                # Map selected tables to datasets
+                selected_datasets = []
+                for table in selected_tables:
+                    ds = map_table_to_dataset(table, available_datasets)
+                    if ds and ds not in selected_datasets:
+                        selected_datasets.append(ds)
+                
+                # If no mapping found, use all datasets as fallback
+                if not selected_datasets:
+                    print("⚠️ No table-to-file mapping found, using all datasets")
+                    selected_datasets = available_datasets
+                
+                selected_files = [ds['file_path'] for ds in selected_datasets]
+                
+                print(f"✅ Mapped {len(selected_tables)} table(s) to {len(selected_files)} dataset(s)")
+                for table, ds in zip(selected_tables[:len(selected_datasets)], selected_datasets):
+                    print(f"   - {table} → {ds['description']}")
+                
+                # Build dataset info for instructions (only selected datasets)
+                dataset_info = []
+                for i, ds in enumerate(selected_datasets):
+                    dataset_info.append(f"  Dataset {i+1} - {ds['description']}")
+                    dataset_info.append(f"    Columns: {', '.join(ds['columns'])}")
+                
+                # Build dataset section
+                dataset_section = ""
+                if dataset_info:
+                    dataset_header = "DATASET PROVIDED:" if len(selected_datasets) == 1 else "DATASETS PROVIDED (in this order):"
+                    dataset_section = f"{dataset_header}\n" + "\n".join(dataset_info) + "\n\nNote: These datasets were specifically selected as relevant to your question.\n\n"
+                
+                # Build chat history section
+                history_section = ""
+                if history_text:
+                    history_section = f"CONVERSATION CONTEXT:\n{history_text}\n\n"
+                
+                # Build complete instructions in one block
+                instructions = f"""You are a senior medical data analyst using Code Interpreter (Python, pandas, stats).
 
-                TASK:
-                - Analyze the provided CSV files for the disease "{disease_name}".
-                - Answer the user's question: "{query}".
-                - Compute and report relevant summary statistics, trends over time, and any notable patterns.
+{dataset_section}{history_section}TASK:
+- Answer the user's question: "{query}"
+- The relevant datasets have been pre-loaded for your analysis.
+- Perform ALL data exploration, filtering, and analysis work SILENTLY.
+- DO NOT explain your steps, exploration process, or challenges you encountered.
+- DO NOT mention: file names, column searches, data mismatches, filtering attempts, or any technical process.
+- DO NOT say things like 'Let me check...', 'I'll search for...', 'It appears that...', 'I need to...'
 
-                FORMATTING (Markdown):
-                - Use sections: ## Key Metrics, ## Patterns & Trends, ## Outliers & Caveats, ## How This Answers the Question
-                - Use bullet points under each section
-                - Bold metric names and key labels.
-                """
+CRITICAL - RESPONSE STYLE:
+- Work through the analysis completely, then present ONLY the final results.
+- Act as if you already know the answer - present insights confidently.
+- If data has limitations, handle them silently and present what you found.
+- Create visualizations without announcing you're creating them.
+- DO NOT include <img> tags or image references in your text response.
+- Charts/images will be displayed separately - just describe findings in text.
+
+FORMATTING (Markdown):
+- Use sections: ## Key Metrics, ## Patterns & Trends, ## Data Details
+- Use bullet points under each section
+- Bold metric names and key labels.
+- Present numbers, trends, and insights directly.
+- Focus exclusively on answering the question - act as a polished final report."""
 
                 result = await openai_service.run_code_interpreter_with_files(
                     instructions=instructions,
-                    file_paths=data_files,
+                    file_paths=selected_files,
                     model="gpt-4.1",
                 )
 
@@ -180,21 +288,41 @@ async def handle_supabase_query(
                     ).send()
                     return
 
-                # Stream/Send the analysis as the main answer
+                # Stream the analysis as the main answer
                 await loading_msg.remove()
-                await cl.Message(content=result["text"]).send()
+                
+                # Clean the text - remove broken image tags
+                import re
+                full_text = result["text"]
+                # Remove <img> tags that reference "attachment" (these are broken inline images)
+                full_text = re.sub(r'<img[^>]*src=["\']attachment["\'][^>]*>', '', full_text)
+                # Remove any remaining empty lines from removed images
+                full_text = re.sub(r'\n\s*\n\s*\n', '\n\n', full_text)
+                
+                # Create a new message for streaming
+                msg = cl.Message(content="")
+                await msg.send()
+                
+                # Stream the text character by character for smooth display
+                for i in range(0, len(full_text), 10):  # Send in chunks of 10 chars
+                    msg.content = full_text[:i+10]
+                    await msg.update()
+                    await asyncio.sleep(0.01)  # Small delay for streaming effect
+                
+                # Ensure final content is complete
+                msg.content = full_text
+                await msg.update()
                 
                 # Send any generated charts/images
                 if result.get("images"):
                     for img_path in result["images"]:
                         try:
                             await cl.Message(
-                                content="📊 Generated Chart:",
+                                content="Generated Chart:",
                                 elements=[cl.Image(path=img_path, name="chart", display="inline")]
                             ).send()
                         except Exception as img_err:
-                            print(f"⚠️ Failed to send image {img_path}: {img_err}")
-                
+                            print(f"⚠️ Failed to send image {img_path}: {img_err}")                
                 return
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
