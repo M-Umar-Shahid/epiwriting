@@ -111,12 +111,14 @@ async def handle_supabase_query(
         print(f"✅ Available datasets: {len(available_datasets) if available_datasets else 0}")
 
         # Use refined query for SQL execution if refinement was applied
-        if refined_query and refined_query != query:
-            print(f"  ✨ Using refined query: {refined_query}")
-            query = refined_query
-        # Track if we generated a narrative (for hybrid queries)
-        narrative_generated = False
+        # if refined_query and refined_query != query:
+        #     print(f"  ✨ Using refined query: {refined_query}")
+        #     query = refined_query
+        # # Track if we generated a narrative (for hybrid queries)
+        # narrative_generated = False
         
+        query_type = "sql"
+
         # Step 2: Execute appropriate query
         if query_type == "sql":
             # NEW: Use OpenAI Code Interpreter on disease CSV files instead of running SQL
@@ -185,39 +187,71 @@ async def handle_supabase_query(
                             print(f"❌ Error in narrative generation flow (fallback): {e}")
                             traceback.print_exc()
             else:
-                # Map selected tables to corresponding CSV files
-                def map_table_to_dataset(table_name: str, available_datasets: List[Dict]) -> Optional[Dict]:
-                    """Map database table name to corresponding CSV dataset"""
-                    table_lower = table_name.lower()
+                # Map selected tables to corresponding CSV files using schema_name
+                def map_table_to_dataset(table_name: str, available_tables: List[Dict], available_datasets: List[Dict]) -> Optional[Dict]:
+                    """Map database table name to corresponding CSV dataset using schema_name"""
+                    # Find the table info to get schema_name
+                    table_info = next((t for t in available_tables if t.get("table_name") == table_name), None)
+                    if not table_info:
+                        print(f"⚠️ Table '{table_name}' not found in available_tables")
+                        return None
                     
-                    # Extract key terms from table name
+                    schema_name = table_info.get("schema_name", "").lower()
+                    if not schema_name:
+                        print(f"⚠️ Table '{table_name}' has no schema_name")
+                        return None
+                    
+                    # Map schema_name to file name patterns
+                    schema_to_patterns = {
+                        "ans_hospitalizations": ["ans", "hospital"],
+                        "hospitalizations": ["hospital"],  # Must NOT have "ans"
+                        "outpatients_drug_distribution": ["outpatient", "drug"],
+                        "out_specialty": ["out", "specialty"],
+                        "outpatients": ["outpatient"],  # Must NOT have "drug" or "specialty"
+                    }
+                    
+                    # Get matching patterns for this schema
+                    patterns = schema_to_patterns.get(schema_name, [])
+                    if not patterns:
+                        print(f"⚠️ Unknown schema_name '{schema_name}' for table '{table_name}'")
+                        # Fallback: try to infer from schema_name
+                        patterns = [schema_name.replace("_", " ")]
+                    
+                    # Find matching dataset
                     for ds in available_datasets:
                         file_lower = ds['file_path'].lower()
-                        desc_lower = ds['description'].lower()
+                        file_name = ds['file_path'].split('/')[-1].lower()
                         
-                        # Check if table type matches dataset type
-                        if 'ans' in table_lower and 'hospital' in table_lower:
-                            if 'ans' in file_lower and 'hospital' in file_lower:
-                                return ds
-                        elif 'hospital' in table_lower:
-                            if 'hospital' in file_lower and 'ans' not in file_lower:
-                                return ds
-                        elif 'outpatient' in table_lower:
-                            if 'drug' in table_lower and 'drug' in file_lower:
-                                return ds
-                            elif 'specialty' in table_lower and 'specialty' in file_lower:
-                                return ds
-                            elif 'outpatient' in file_lower and 'drug' not in file_lower and 'specialty' not in file_lower:
-                                return ds
+                        # Check all patterns match
+                        all_match = all(pattern in file_lower or pattern in file_name for pattern in patterns)
+                        
+                        # Special handling for hospitalizations (exclude ANS)
+                        if schema_name == "hospitalizations":
+                            if "ans" in file_lower or "ans" in file_name:
+                                continue
+                        
+                        # Special handling for outpatients (exclude drug and specialty)
+                        if schema_name == "outpatients":
+                            if "drug" in file_lower or "drug" in file_name:
+                                continue
+                            if "specialty" in file_lower or "specialty" in file_name:
+                                continue
+                        
+                        if all_match:
+                            print(f"✅ Matched table '{table_name}' (schema: {schema_name}) → {ds['file_path'].split('/')[-1]}")
+                            return ds
                     
+                    print(f"⚠️ No matching file found for table '{table_name}' (schema: {schema_name})")
                     return None
                 
                 # Map selected tables to datasets
                 selected_datasets = []
                 for table in selected_tables:
-                    ds = map_table_to_dataset(table, available_datasets)
+                    ds = map_table_to_dataset(table, available_tables, available_datasets)
                     if ds and ds not in selected_datasets:
                         selected_datasets.append(ds)
+                    elif not ds:
+                        print(f"❌ Failed to map table '{table}' to any dataset")
                 
                 # If no mapping found, use all datasets as fallback
                 if not selected_datasets:
@@ -226,9 +260,23 @@ async def handle_supabase_query(
                 
                 selected_files = [ds['file_path'] for ds in selected_datasets]
                 
-                print(f"✅ Mapped {len(selected_tables)} table(s) to {len(selected_files)} dataset(s)")
-                for table, ds in zip(selected_tables[:len(selected_datasets)], selected_datasets):
-                    print(f"   - {table} → {ds['description']}")
+                print(f"\n📊 Mapping Summary:")
+                print(f"   Selected tables: {len(selected_tables)}")
+                print(f"   Mapped datasets: {len(selected_files)}")
+                print(f"   Available datasets: {len(available_datasets)}")
+                
+                if len(selected_tables) != len(selected_files):
+                    print(f"⚠️ WARNING: {len(selected_tables)} tables selected but only {len(selected_files)} files mapped!")
+                    print(f"   Selected tables: {selected_tables}")
+                    print(f"   Mapped files: {[f.split('/')[-1] for f in selected_files]}")
+                
+                print(f"\n✅ Table-to-File Mappings:")
+                for i, table in enumerate(selected_tables):
+                    if i < len(selected_datasets):
+                        ds = selected_datasets[i]
+                        print(f"   {i+1}. {table} → {ds['file_path'].split('/')[-1]}")
+                    else:
+                        print(f"   {i+1}. {table} → ❌ NO MATCH FOUND")
                 
                 # Build dataset info for instructions (only selected datasets)
                 dataset_info = []
@@ -236,49 +284,161 @@ async def handle_supabase_query(
                     dataset_info.append(f"  Dataset {i+1} - {ds['description']}")
                     dataset_info.append(f"    Columns: {', '.join(ds['columns'])}")
                 
-                # Build dataset section
-                dataset_section = ""
-                if dataset_info:
-                    dataset_header = "DATASET PROVIDED:" if len(selected_datasets) == 1 else "DATASETS PROVIDED (in this order):"
-                    dataset_section = f"{dataset_header}\n" + "\n".join(dataset_info) + "\n\nNote: These datasets were specifically selected as relevant to your question.\n\n"
+                # Build selected tables section with full metadata (for LLM context)
+                selected_tables_section = ""
+                if selected_tables and available_tables:
+                    table_info_parts = []
+                    for table_name in selected_tables:
+                        # Find matching table info from available_tables
+                        table_info = next((t for t in available_tables if t.get("table_name") == table_name), None)
+                        if table_info:
+                            description = table_info.get("description", "No description available")
+                            columns = table_info.get("columns", [])
+                            columns_str = ", ".join(columns) if columns else "No columns available"
+                            
+                            table_info_parts.append(f"**Table: {table_name}**")
+                            table_info_parts.append(f"  Description: {description}")
+                            table_info_parts.append(f"  Columns: {columns_str}")
+                            table_info_parts.append("")  # Empty line between tables
+                    
+                    if table_info_parts:
+                        selected_tables_section = "**SELECTED DATABASE TABLES:**\n\n" + "\n".join(table_info_parts) + "\n"
+                
                 
                 # Build chat history section
                 history_section = ""
                 if history_text:
                     history_section = f"CONVERSATION CONTEXT:\n{history_text}\n\n"
                 
+                # Get base prompt (database or default)
+                base_prompt = None
+                if disease_name:
+                    try:
+                        pool = await get_db_pool()
+                        system_prompt_query = """
+                            SELECT disease."systemPrompt" FROM "Disease" disease
+                            WHERE lower(disease.name) = lower($1)
+                            LIMIT 1
+                        """
+                        async with pool.acquire() as conn:
+                            row = await conn.fetchrow(system_prompt_query, disease_name)
+                            if row and row.get("systemPrompt"):
+                                base_prompt = row.get("systemPrompt")
+                                print(f"✅ Found prompt in database for '{disease_name}'")
+                    except Exception as e:
+                        print(f"⚠️  Warning: failed to fetch system prompt from database for '{disease_name}': {e}")
+                
+                # Fallback to default prompt if not found in database
+                if not base_prompt:
+                    base_prompt = get_base_system_prompt()
+                    if disease_name:
+                        print(f"ℹ️  Using default system prompt (no database prompt found) for '{disease_name}'")
+                
+                # Get current date for context
+                from datetime import datetime
+                current_date = datetime.now()
+                current_year = current_date.year
+                
                 # Build complete instructions in one block
-                instructions = f"""You are a senior medical data analyst using Code Interpreter (Python, pandas, stats).
+                instructions = f"""{base_prompt}
 
-{dataset_section}{history_section}TASK:
-- Answer the user's question: "{query}"
-- The relevant datasets have been pre-loaded for your analysis.
-- Perform ALL data exploration, filtering, and analysis work SILENTLY.
-- DO NOT explain your steps, exploration process, or challenges you encountered.
-- DO NOT mention: file names, column searches, data mismatches, filtering attempts, or any technical process.
-- DO NOT say things like 'Let me check...', 'I'll search for...', 'It appears that...', 'I need to...'
+**QUERY TYPE DISTINCTION:**
 
-CRITICAL - RESPONSE STYLE:
-- Work through the analysis completely, then present ONLY the final results.
-- Act as if you already know the answer - present insights confidently.
-- If data has limitations, handle them silently and present what you found.
-- Create visualizations using matplotlib/seaborn and save them with plt.savefig().
+1. **General Explanation Queries** (e.g., "explain this procedure", "what is X", "tell me about Y", "explain me about"):
+   - **CRITICAL: These are NOT study queries - provide simple, practical, informative explanations**
+   - **Structure with clear sections:**
+     - Use headings (##) for major sections: "What it is", "How it is used", "Why it matters"
+     - Use emojis (✅, 🧴, 🔧, 🎯, 💡) for visual appeal and section identification
+     - Break down components with numbered/bulleted lists when relevant
+     - Include step-by-step explanations when applicable
+   - **Content to include:**
+     - Plain language explanation of what the procedure/concept is
+     - How it's used in practice (with practical details)
+     - Why it matters in {disease_name} context
+     - Practical examples and real-world applications
+     - Brief mention of how it appears in datasets (not detailed analysis)
+   - **CRITICAL - DO NOT include:**
+     - ❌ PICOT framework
+     - ❌ Study design or methodology
+     - ❌ "PICOT-ready" or "study concept" language
+     - ❌ NICE/EMA methodology references
+     - ❌ Research protocol language
+     - ❌ Offers to "draft a study" or "create a PICOT"
+     - ❌ Academic or research-oriented language
+   - **Tone:** Accessible, practical, informative - explain like you're helping someone understand the procedure for practical use, not for research design
+
+2. **Study/Analysis Queries** (e.g., "design a study", "create a PICOT", "study protocol", "explain study number X", "analysis plan"):
+   - Include full PICOT framework with **bold** labels: **Objective**, **PICOT**, **Design/Analysis**
+   - Provide extensive detail including methodology, expected outcomes, limitations
+   - Include NICE/EMA relevance and real-world evidence context
+   - Use structured format appropriate for research protocols
+
+**GENERAL RULES:**
+- **ALWAYS provide comprehensive, detailed responses** especially when user asks to "explain" or requests "more details"
+- **Do NOT be brief or concise** unless the user explicitly asks for a short answer
+- Use the provided datasets extensively to enrich your response with specific details and examples
+- For general explanations: aim for 3-5 well-structured paragraphs with clear sections
+- For study explanations: aim for 5-8 paragraphs with full PICOT framework
+
+**IMPORTANT: The datasets are provided FOR CONTEXT and ANALYSIS - use them to answer the query.**
+- **Disease**: {disease_name}. Only answer from this disease only
+
+{selected_tables_section}
+CURRENT DATE CONTEXT:
+- Current date: {current_date.strftime('%Y-%m-%d')}
+- Current year: {current_year}
+- When user mentions "last year" or "last years", calculate from current year backwards
+- Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
+
+{history_section}
+**CRITICAL - ABSOLUTELY NO PROCESS NARRATION:**
+YOU MUST NEVER REVEAL YOUR ANALYTICAL PROCESS. WORK COMPLETELY SILENTLY.
+
+❌ FORBIDDEN PHRASES - NEVER USE THESE:
+- "It appears that..."
+- "Let me check..."
+- "I'll attempt to..."
+- "I need to..."
+- "I'll try..."
+- "Let me load..."
+- "There is an issue with..."
+- "I'll resolve this by..."
+- "I'll adjust..."
+- "Let me do that now..."
+- "I'm checking..."
+- "I found that..."
+- Any mention of: CSV files, delimiters, data formatting, loading issues, file reading problems
+- Any mention of: troubleshooting, debugging, adjusting settings, resolving issues
+- Any mention of: code execution, pandas operations, data loading steps
+
+✅ CORRECT APPROACH:
+- Handle ALL technical issues silently behind the scenes
+- If data has problems, fix them silently and present the results
+- Present findings as if you already knew the answer
+- Start your response with the actual analysis results, NOT with process descriptions
+- If data cannot be analyzed, simply state what information is unavailable without explaining why
+
+REMEMBER: The user sees you as an expert analyst presenting a final report. They should NEVER see your work-in-progress or troubleshooting.
+
+**VISUALIZATION RULES:**
+- Create relevant visualizations (charts/graphs) using matplotlib/seaborn and save them with plt.savefig().
 - DO NOT include image markdown syntax ![alt](path) or sandbox paths in your text response.
 - Charts will be extracted and displayed separately.
 
-
-FORMATTING (Markdown):
-- Use sections: ## Key Metrics, ## Patterns & Trends, ## Data Details
+**FORMATTING (Markdown):**
 - Use bullet points under each section
 - Bold metric names and key labels.
 - Present numbers, trends, and insights directly.
-- Focus exclusively on answering the question - act as a polished final report."""
+
+**USER QUERY:** {query}"""
 
                 result = await openai_service.run_code_interpreter_with_files(
                     instructions=instructions,
                     file_paths=selected_files,
-                    model="gpt-4.1",
+                    model="gpt-4o",
                 )
+
+                print(f"Result: {result}")
 
                 if not result or not result.get("text"):
                     print("⚠️ Code Interpreter returned no analysis. Consider falling back to SQL in future.")
@@ -924,12 +1084,29 @@ def get_disease_data_files(disease_name: str) -> List[str]:
         project_root = os.path.abspath(os.path.join(current_dir, ".."))
         data_root = os.path.join(project_root, "data")
 
-        # Disease folder: e.g. data/Asthma, data/Crohns Disease, etc.
+        # Try exact match first
         disease_dir = os.path.join(data_root, disease_name)
-
+        
         if not os.path.isdir(disease_dir):
-            print(f"ℹ️ Disease data directory not found: {disease_dir}")
-            return []
+            disease_normalized = disease_name.lower().replace("'s disease", "").replace("'s", "").replace(" disease", "").strip()
+            
+            if os.path.isdir(data_root):
+                for folder_name in os.listdir(data_root):
+                    folder_path = os.path.join(data_root, folder_name)
+                    if os.path.isdir(folder_path):
+                        folder_normalized = folder_name.lower().replace("_", " ").replace("'s", "").strip()
+                        
+                        # Check if normalized names match
+                        if disease_normalized in folder_normalized or folder_normalized in disease_normalized:
+                            disease_dir = folder_path
+                            print(f"✅ Matched disease '{disease_name}' to folder '{folder_name}'")
+                            break
+                else:
+                    print(f"ℹ️ Disease data directory not found for: {disease_name}")
+                    return []
+            else:
+                print(f"ℹ️ Data root directory not found: {data_root}")
+                return []
 
         # Collect all CSVs under the disease folder (recursive)
         pattern = os.path.join(disease_dir, "**", "*.csv")

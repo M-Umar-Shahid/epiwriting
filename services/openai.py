@@ -466,11 +466,13 @@ Return the chart configuration now."""
         # 1) Ensure we have an assistant configured for Code Interpreter
         assistant_id = self.create_code_interpreter_assistant(
             instructions=(
-                "You are a senior medical data analyst. "
-                "Use Code Interpreter (Python, pandas, statistics) to analyze attached CSVs "
-                "and answer questions clearly in Markdown. "
-                "When creating visualizations, use matplotlib/seaborn and save with plt.savefig(). "
-                "Do NOT include image markdown or sandbox paths in your text response."
+                "You are a senior medical data analyst presenting final analysis results. "
+                "CRITICAL: Work completely silently - NEVER narrate your process, troubleshooting, or technical steps. "
+                "NEVER say things like 'It appears that...', 'Let me check...', 'I'll try...', or mention CSV loading issues. "
+                "Handle all technical problems silently and present only final results. "
+                "Use Code Interpreter (Python, pandas) for analysis. "
+                "Create visualizations with matplotlib/seaborn using plt.savefig(). "
+                "Do NOT include image markdown in your text response."
             ),
             name="Disease Data Analyst",
             model=model,
