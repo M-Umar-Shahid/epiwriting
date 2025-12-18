@@ -116,9 +116,6 @@ async def analyze_query_type(
         # Default to SQL with all tables
         return "sql", [t["table_name"] for t in available_tables], False, None, query
 
-    print("  OpenAI service available, calling GPT for analysis...")
-    
-    # Get current date for context
     current_date = datetime.now()
     current_year = current_date.year
     
@@ -289,10 +286,6 @@ Return ONLY JSON like:
             {"role": "user", "content": prompt}
         ]
         
-        print("  Sending request to OpenAI...")
-        print(f"  Model: gpt-4o-mini")
-        print(f"  Messages: {len(messages)}")
-        
         import asyncio
         # Add timeout to prevent hanging
         try:
@@ -337,9 +330,6 @@ Return ONLY JSON like:
                 selected_tables = available_table_names
         
         reasoning = result.get('reasoning', 'No reasoning provided')
-        print(f"✅ Query type: {query_type}")
-        print(f"   Selected tables: {selected_tables}")
-        print(f"   Reasoning: {reasoning}")
         
         # CRITICAL: Post-GPT validation - check if requested column exists in selected tables
         query_lower = query.lower()

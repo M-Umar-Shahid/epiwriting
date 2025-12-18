@@ -72,10 +72,6 @@ def discover_tables_for_disease(disease_name: str) -> List[Dict[str, Any]]:
         all_tables = tables_response.data if tables_response.data else []
         
         print(f"  Found {len(all_tables)} total tables in database")
-        if all_tables:
-            print(f"  All tables in database:")
-            for table_info in all_tables:
-                print(f"    - {table_info.get('table_name', 'unknown')}")
         
         # Filter tables that match disease name
         matching_tables = []

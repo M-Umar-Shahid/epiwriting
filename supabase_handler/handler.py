@@ -106,9 +106,7 @@ async def handle_supabase_query(
             available_tables=available_tables,
             chat_history=history_text
         )
-        print(f"✅ Query type determined: {query_type}")
         print(f"✅ Selected tables: {selected_tables}")
-        print(f"✅ Available datasets: {len(available_datasets) if available_datasets else 0}")
 
         # Use refined query for SQL execution if refinement was applied
         # if refined_query and refined_query != query:
@@ -201,6 +199,11 @@ async def handle_supabase_query(
                         print(f"⚠️ Table '{table_name}' has no schema_name")
                         return None
                     
+                    # Strip 's_' prefix if present (e.g., "s_ans_hospitalizations" -> "ans_hospitalizations")
+                    # This happens when table name is "crohns_ans_hospitalizations" and prefix is "crohn"
+                    if schema_name.startswith("s_"):
+                        schema_name = schema_name[2:]  # Remove "s_" prefix
+                    
                     # Map schema_name to file name patterns
                     schema_to_patterns = {
                         "ans_hospitalizations": ["ans", "hospital"],
@@ -214,8 +217,12 @@ async def handle_supabase_query(
                     patterns = schema_to_patterns.get(schema_name, [])
                     if not patterns:
                         print(f"⚠️ Unknown schema_name '{schema_name}' for table '{table_name}'")
-                        # Fallback: try to infer from schema_name
-                        patterns = [schema_name.replace("_", " ")]
+                        # Fallback: try to infer patterns from schema_name
+                        # Split by underscore and use meaningful parts
+                        parts = schema_name.split("_")
+                        patterns = [p for p in parts if len(p) > 2]  # Filter out short parts like "s"
+                        if not patterns:
+                            patterns = [schema_name.replace("_", " ")]
                     
                     # Find matching dataset
                     for ds in available_datasets:
@@ -260,15 +267,9 @@ async def handle_supabase_query(
                 
                 selected_files = [ds['file_path'] for ds in selected_datasets]
                 
-                print(f"\n📊 Mapping Summary:")
-                print(f"   Selected tables: {len(selected_tables)}")
-                print(f"   Mapped datasets: {len(selected_files)}")
-                print(f"   Available datasets: {len(available_datasets)}")
                 
                 if len(selected_tables) != len(selected_files):
-                    print(f"⚠️ WARNING: {len(selected_tables)} tables selected but only {len(selected_files)} files mapped!")
                     print(f"   Selected tables: {selected_tables}")
-                    print(f"   Mapped files: {[f.split('/')[-1] for f in selected_files]}")
                 
                 print(f"\n✅ Table-to-File Mappings:")
                 for i, table in enumerate(selected_tables):
@@ -421,7 +422,11 @@ YOU MUST NEVER REVEAL YOUR ANALYTICAL PROCESS. WORK COMPLETELY SILENTLY.
 REMEMBER: The user sees you as an expert analyst presenting a final report. They should NEVER see your work-in-progress or troubleshooting.
 
 **VISUALIZATION RULES:**
-- Create relevant visualizations (charts/graphs) using matplotlib/seaborn and save them with plt.savefig().
+- **MANDATORY**: When describing data trends, patterns, comparisons, or any quantitative analysis, you MUST create actual visualizations (charts/graphs).
+- Use matplotlib/seaborn to create charts: import matplotlib.pyplot as plt, import seaborn as sns
+- **CRITICAL**: After creating each chart, you MUST call plt.savefig('chart_name.png') AND plt.show() to ensure the chart is generated and displayed.
+- Create multiple charts if needed to illustrate different aspects of the data (e.g., trends over time, comparisons by region, distributions, etc.).
+- DO NOT just describe charts in text - you MUST actually generate them using code.
 - DO NOT include image markdown syntax ![alt](path) or sandbox paths in your text response.
 - Charts will be extracted and displayed separately.
 

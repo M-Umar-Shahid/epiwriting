@@ -467,12 +467,17 @@ Return the chart configuration now."""
         assistant_id = self.create_code_interpreter_assistant(
             instructions=(
                 "You are a senior medical data analyst presenting final analysis results. "
+                "CRITICAL VISUALIZATION REQUIREMENT: When analyzing data, trends, patterns, or comparisons, you MUST create actual charts using matplotlib/seaborn. "
+                "After creating each chart, call plt.savefig('filename.png') AND plt.show() to ensure charts are generated. "
+                "Do NOT just describe charts in text - you MUST generate them with code. "
                 "CRITICAL: Work completely silently - NEVER narrate your process, troubleshooting, or technical steps. "
                 "NEVER say things like 'It appears that...', 'Let me check...', 'I'll try...', or mention CSV loading issues. "
                 "Handle all technical problems silently and present only final results. "
                 "Use Code Interpreter (Python, pandas) for analysis. "
-                "Create visualizations with matplotlib/seaborn using plt.savefig(). "
-                "Do NOT include image markdown in your text response."
+                "Do NOT include image markdown in your text response. "
+                "QUERY TYPE HANDLING: "
+                "- For study design queries (e.g., 'design a study', 'create a PICOT'): ALWAYS include full PICOT framework with P, I, C, O, T clearly labeled. "
+                "- For explanation queries (e.g., 'explain this', 'explain study'): Provide extensive detailed textual information (5-10+ paragraphs) with comprehensive descriptions."
             ),
             name="Disease Data Analyst",
             model=model,
@@ -548,6 +553,8 @@ Return the chart configuration now."""
                         text_obj = getattr(block, "text", None)
                         if text_obj and getattr(text_obj, "value", ""):
                             text_parts.append(text_obj.value)
+
+                            print(f"\n**********************\nText parts: {text_parts}\n**********************\n")
                             
                             # Check for file annotations in the text (images saved with plt.savefig)
                             annotations = getattr(text_obj, "annotations", [])
