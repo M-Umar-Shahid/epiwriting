@@ -454,8 +454,12 @@ REMEMBER: The user sees you as an expert analyst presenting a final report. They
                     ).send()
                     return
 
-                # Clean and send the analysis
+                # Stream the analysis response
                 await loading_msg.remove()
+                
+                # Create a message for streaming
+                msg = cl.Message(content="")
+                await msg.send()
                 
                 # Remove markdown image references (they'll be displayed separately)
                 import re
@@ -467,8 +471,19 @@ REMEMBER: The user sees you as an expert analyst presenting a final report. They
                 # Clean up extra blank lines
                 text_content = re.sub(r'\n\s*\n\s*\n+', '\n\n', text_content)
                 
+                # Stream the text in chunks for fast display
                 if text_content.strip():
-                    await cl.Message(content=text_content).send()
+                    import asyncio
+                    # Split into chunks of ~50 characters for fast streaming
+                    chunk_size = 50
+                    chunks = [text_content[i:i+chunk_size] for i in range(0, len(text_content), chunk_size)]
+                    
+                    for chunk in chunks:
+                        await msg.stream_token(chunk)
+                        # Very minimal delay for smooth streaming
+                        await asyncio.sleep(0.12)  # 2ms delay per chunk
+                    
+                    await msg.update()
                 
                 # Send any generated charts/images
                 if result.get("images"):
