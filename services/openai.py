@@ -430,7 +430,7 @@ Return the chart configuration now."""
         except Exception as e:
             print(f"Error generating image: {e}")
             return None
-
+            
     async def run_code_interpreter_with_files(
         self,
         instructions: str,
@@ -467,13 +467,20 @@ Return the chart configuration now."""
         assistant_id = self.create_code_interpreter_assistant(
             instructions=(
                 "You are a senior medical data analyst presenting final analysis results. "
+                "CRITICAL WORKFLOW - ALWAYS FOLLOW THESE STEPS: "
+                "1. FIRST: Load CSV and explore data structure - use df.info(), df.head(), df.dtypes to understand columns and types "
+                "2. SECOND: For ANY facts, numbers, or statistics requested - ALWAYS use Python/pandas code to calculate them "
+                "3. THIRD: Never estimate or guess - always compute from actual data using pandas functions "
+                "4. FOURTH: Create visualizations when needed using matplotlib/seaborn with plt.savefig() AND plt.show() "
+                "CRITICAL FACTUAL ACCURACY: ONLY use data from the provided CSV files. NEVER make up, estimate, or guess data. "
+                "VERIFY all numbers by calculating them with Python code. If data is missing, state 'Data not available' rather than guessing. "
                 "CRITICAL VISUALIZATION REQUIREMENT: When analyzing data, trends, patterns, or comparisons, you MUST create actual charts using matplotlib/seaborn. "
                 "After creating each chart, call plt.savefig('filename.png') AND plt.show() to ensure charts are generated. "
                 "Do NOT just describe charts in text - you MUST generate them with code but do not include the code in your text response. "
                 "CRITICAL: Work completely silently - NEVER narrate your process, troubleshooting, or technical steps. "
                 "NEVER say things like 'It appears that...', 'Let me check...', 'I'll try...', or mention CSV loading issues. "
                 "Handle all technical problems silently and present only final results. "
-                "Use Code Interpreter (Python, pandas) for analysis. "
+                "Use Code Interpreter (Python, pandas) for ALL calculations and analysis. "
                 "Do NOT include image markdown in your text response. "
                 "QUERY TYPE HANDLING: "
                 "- For study design queries (e.g., 'design a study', 'create a PICOT'): ALWAYS include full PICOT framework with P, I, C, O, T clearly labeled. "

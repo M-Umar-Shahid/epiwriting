@@ -107,7 +107,7 @@ async def handle_supabase_query(
             chat_history=history_text
         )
         print(f"✅ Selected tables: {selected_tables}")
-
+        
         # Use refined query for SQL execution if refinement was applied
         # if refined_query and refined_query != query:
         #     print(f"  ✨ Using refined query: {refined_query}")
@@ -116,72 +116,72 @@ async def handle_supabase_query(
         # narrative_generated = False
         
         query_type = "sql"
-
+        
         # Step 2: Execute appropriate query
         if query_type == "sql":
             # NEW: Use OpenAI Code Interpreter on disease CSV files instead of running SQL
             print("📊 Step 2: Executing Code Interpreter data analysis instead of SQL...")
             loading_msg.content = "Thinking..."
             await loading_msg.update()
-
+            
             # Resolve CSV files for this disease from the local data folder
             data_files = get_disease_data_files(disease_name)
             if not data_files:
                 print(f"⚠️ No CSV files found for disease '{disease_name}'. Falling back to SQL query.")
 
                 # Fallback to original SQL behavior if no files are found
-                async def update_status(message: str):
-                    loading_msg.content = message
-                    await loading_msg.update()
-
-                results = await execute_sql_query(
-                    query,
-                    selected_tables=selected_tables,
-                    available_tables=available_tables,
-                    status_callback=update_status
-                )
-                print(f"✅ SQL query executed (fallback). Results: {len(results)} records")
-
+            async def update_status(message: str):
+                loading_msg.content = message
+                await loading_msg.update()
+            
+            results = await execute_sql_query(
+                query, 
+                selected_tables=selected_tables, 
+                available_tables=available_tables,
+                status_callback=update_status
+            )
+            print(f"✅ SQL query executed (fallback). Results: {len(results)} records")
+            
                 # Preserve existing narrative flow in fallback case
-                is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
-                if results:
-                    if is_aggregate:
-                        print("📊 Step 2.5: Processing aggregate results (fallback)...")
-                        loading_msg.content = "Thinking..."
-                        await loading_msg.update()
-
-                        aggregate_text = format_aggregate_results(results)
-                        narrative_generated = await generate_aggregate_narrative(
-                            query=query,
+            is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
+            if results:
+                if is_aggregate:
+                    print("📊 Step 2.5: Processing aggregate results (fallback)...")
+                    loading_msg.content = "Thinking..."
+                    await loading_msg.update()
+                    
+                    aggregate_text = format_aggregate_results(results)
+                    narrative_generated = await generate_aggregate_narrative(
+                        query=query,
                             aggregate_results=aggregate_text,
                             chat_history=history_text
-                        )
-                        if narrative_generated:
+                    )
+                    if narrative_generated:
                             print("✅ Aggregate narrative generated and displayed (fallback)")
-                    else:
-                        print("🧠 Step 2.5: Generating hybrid response (fallback)...")
-                        loading_msg.content = "Analyzing patterns and generating insights..."
-                        await loading_msg.update()
-                        try:
-                            insights = extract_insights_from_records(results)
-                            print(f"✅ Insights extracted: {len(insights)} characters (fallback)")
-
-                            TOP_K_FOR_LLM = 1000
-                            top_records = results[:TOP_K_FOR_LLM]
-
-                            print("📝 Calling GPT to generate narrative (fallback)...")
-                            narrative_generated = await generate_hybrid_narrative(
-                                query=query,
-                                insights=insights,
-                                top_records=top_records,
+                else:
+                    print("🧠 Step 2.5: Generating hybrid response (fallback)...")
+                    loading_msg.content = "Analyzing patterns and generating insights..."
+                    await loading_msg.update()
+                    try:
+                        insights = extract_insights_from_records(results)
+                        print(f"✅ Insights extracted: {len(insights)} characters (fallback)")
+                        
+                        TOP_K_FOR_LLM = 1000
+                        top_records = results[:TOP_K_FOR_LLM]
+                        
+                        print("📝 Calling GPT to generate narrative (fallback)...")
+                        narrative_generated = await generate_hybrid_narrative(
+                            query=query,
+                            insights=insights,
+                            top_records=top_records,
                                 total_records=len(results),
                                 chat_history=history_text
-                            )
-                            if narrative_generated:
+                        )
+                        if narrative_generated:
                                 print("✅ Narrative response generated and displayed (fallback)")
-                            else:
+                        else:
                                 print("⚠️ Narrative generation failed - no narrative to display (fallback)")
-                        except Exception as e:
+                    except Exception as e:
                             print(f"❌ Error in narrative generation flow (fallback): {e}")
                             traceback.print_exc()
             else:
@@ -392,6 +392,45 @@ CURRENT DATE CONTEXT:
 - Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
 
 {history_section}
+**CRITICAL - DATA EXPLORATION AND CALCULATION WORKFLOW:**
+
+**STEP 1 - ALWAYS EXPLORE DATA FIRST:**
+Before doing any calculations, you MUST:
+1. Load the CSV file(s): `df = pd.read_csv('filename.csv')`
+2. Check data structure: `print(df.info())` or `print(df.dtypes)` to see column names and types
+3. Check data shape: `print(df.shape)` to understand number of rows/columns
+4. Preview data: `print(df.head())` to see sample rows
+5. Check for missing values: `print(df.isnull().sum())` if needed
+6. Understand column types: Identify which columns are numeric (int/float) vs categorical (object/string)
+
+**STEP 2 - ALWAYS USE PYTHON FOR CALCULATIONS:**
+When user asks for facts, numbers, statistics, or any quantitative information:
+- **MANDATORY**: Use Python/pandas code to calculate the answer
+- **NEVER estimate or guess** - always compute from actual data
+- Use pandas functions: `df['column'].sum()`, `df['column'].mean()`, `df['column'].count()`, `df.groupby()`, etc.
+- Filter data first if needed: `df_filtered = df[df['column'] == 'value']`
+- Then calculate on filtered data: `result = df_filtered['column'].sum()`
+- Include the calculated result in your response
+
+**STEP 3 - WORK SILENTLY:**
+- Perform all exploration and calculations silently
+- Do NOT narrate your process in the final response
+- Present only the final calculated results
+- If you encounter data issues, handle them silently and present what you found
+
+**EXAMPLE WORKFLOW:**
+```python
+# Step 1: Explore data
+df = pd.read_csv('file.csv')
+print(df.info())  # Check columns and types
+print(df.head())  # Preview data
+
+# Step 2: Calculate answer
+if 'year' in df.columns and 'hospitalizations' in df.columns:
+    result_2023 = df[df['year'] == 2023]['hospitalizations'].sum()
+    # Use result_2023 in your response
+```
+
 **CRITICAL - ABSOLUTELY NO PROCESS NARRATION:**
 YOU MUST NEVER REVEAL YOUR ANALYTICAL PROCESS. WORK COMPLETELY SILENTLY.
 
