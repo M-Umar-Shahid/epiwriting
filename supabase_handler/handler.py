@@ -107,7 +107,7 @@ async def handle_supabase_query(
             chat_history=history_text
         )
         print(f"✅ Selected tables: {selected_tables}")
-        
+
         # Use refined query for SQL execution if refinement was applied
         # if refined_query and refined_query != query:
         #     print(f"  ✨ Using refined query: {refined_query}")
@@ -116,72 +116,72 @@ async def handle_supabase_query(
         # narrative_generated = False
         
         query_type = "sql"
-        
+
         # Step 2: Execute appropriate query
         if query_type == "sql":
             # NEW: Use OpenAI Code Interpreter on disease CSV files instead of running SQL
             print("📊 Step 2: Executing Code Interpreter data analysis instead of SQL...")
             loading_msg.content = "Thinking..."
             await loading_msg.update()
-            
+
             # Resolve CSV files for this disease from the local data folder
             data_files = get_disease_data_files(disease_name)
             if not data_files:
                 print(f"⚠️ No CSV files found for disease '{disease_name}'. Falling back to SQL query.")
 
                 # Fallback to original SQL behavior if no files are found
-            async def update_status(message: str):
-                loading_msg.content = message
-                await loading_msg.update()
-            
-            results = await execute_sql_query(
-                query, 
-                selected_tables=selected_tables, 
-                available_tables=available_tables,
-                status_callback=update_status
-            )
-            print(f"✅ SQL query executed (fallback). Results: {len(results)} records")
-            
-                # Preserve existing narrative flow in fallback case
-            is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
-            if results:
-                if is_aggregate:
-                    print("📊 Step 2.5: Processing aggregate results (fallback)...")
-                    loading_msg.content = "Thinking..."
+                async def update_status(message: str):
+                    loading_msg.content = message
                     await loading_msg.update()
-                    
-                    aggregate_text = format_aggregate_results(results)
-                    narrative_generated = await generate_aggregate_narrative(
-                        query=query,
+
+                results = await execute_sql_query(
+                    query,
+                    selected_tables=selected_tables,
+                    available_tables=available_tables,
+                    status_callback=update_status
+                )
+                print(f"✅ SQL query executed (fallback). Results: {len(results)} records")
+
+                # Preserve existing narrative flow in fallback case
+                is_aggregate = results and any(r.get("_is_aggregate", False) for r in results)
+                if results:
+                    if is_aggregate:
+                        print("📊 Step 2.5: Processing aggregate results (fallback)...")
+                        loading_msg.content = "Thinking..."
+                        await loading_msg.update()
+
+                        aggregate_text = format_aggregate_results(results)
+                        narrative_generated = await generate_aggregate_narrative(
+                            query=query,
                             aggregate_results=aggregate_text,
                             chat_history=history_text
-                    )
-                    if narrative_generated:
-                            print("✅ Aggregate narrative generated and displayed (fallback)")
-                else:
-                    print("🧠 Step 2.5: Generating hybrid response (fallback)...")
-                    loading_msg.content = "Analyzing patterns and generating insights..."
-                    await loading_msg.update()
-                    try:
-                        insights = extract_insights_from_records(results)
-                        print(f"✅ Insights extracted: {len(insights)} characters (fallback)")
-                        
-                        TOP_K_FOR_LLM = 1000
-                        top_records = results[:TOP_K_FOR_LLM]
-                        
-                        print("📝 Calling GPT to generate narrative (fallback)...")
-                        narrative_generated = await generate_hybrid_narrative(
-                            query=query,
-                            insights=insights,
-                            top_records=top_records,
-                                total_records=len(results),
-                                chat_history=history_text
                         )
                         if narrative_generated:
+                            print("✅ Aggregate narrative generated and displayed (fallback)")
+                    else:
+                        print("🧠 Step 2.5: Generating hybrid response (fallback)...")
+                        loading_msg.content = "Analyzing patterns and generating insights..."
+                        await loading_msg.update()
+                        try:
+                            insights = extract_insights_from_records(results)
+                            print(f"✅ Insights extracted: {len(insights)} characters (fallback)")
+
+                            TOP_K_FOR_LLM = 1000
+                            top_records = results[:TOP_K_FOR_LLM]
+
+                            print("📝 Calling GPT to generate narrative (fallback)...")
+                            narrative_generated = await generate_hybrid_narrative(
+                                query=query,
+                                insights=insights,
+                                top_records=top_records,
+                                total_records=len(results),
+                                chat_history=history_text
+                            )
+                            if narrative_generated:
                                 print("✅ Narrative response generated and displayed (fallback)")
-                        else:
+                            else:
                                 print("⚠️ Narrative generation failed - no narrative to display (fallback)")
-                    except Exception as e:
+                        except Exception as e:
                             print(f"❌ Error in narrative generation flow (fallback): {e}")
                             traceback.print_exc()
             else:
