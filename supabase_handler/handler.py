@@ -115,7 +115,7 @@ async def handle_supabase_query(
         # # Track if we generated a narrative (for hybrid queries)
         # narrative_generated = False
         
-        query_type = "sql"
+        # query_type = "sql"
 
         # Step 2: Execute appropriate query
         if query_type == "sql":
@@ -343,163 +343,184 @@ async def handle_supabase_query(
                 # Build complete instructions in one block
                 instructions = f"""{base_prompt}
 
-**QUERY TYPE DISTINCTION:**
+                **QUERY TYPE DISTINCTION:**
 
-1. **General Explanation Queries** (e.g., "explain this procedure", "what is X", "tell me about Y", "explain me about"):
-   - **CRITICAL: These are NOT study queries - provide simple, practical, informative explanations**
-   - **Structure with clear sections:**
-     - Use headings (##) for major sections: "What it is", "How it is used", "Why it matters"
-     - Use emojis (✅, 🧴, 🔧, 🎯, 💡) for visual appeal and section identification
-     - Break down components with numbered/bulleted lists when relevant
-     - Include step-by-step explanations when applicable
-   - **Content to include:**
-     - Plain language explanation of what the procedure/concept is
-     - How it's used in practice (with practical details)
-     - Why it matters in {disease_name} context
-     - Practical examples and real-world applications
-     - Brief mention of how it appears in datasets (not detailed analysis)
-   - **CRITICAL - DO NOT include:**
-     - ❌ PICOT framework
-     - ❌ Study design or methodology
-     - ❌ "PICOT-ready" or "study concept" language
-     - ❌ NICE/EMA methodology references
-     - ❌ Research protocol language
-     - ❌ Offers to "draft a study" or "create a PICOT"
-     - ❌ Academic or research-oriented language
-   - **Tone:** Accessible, practical, informative - explain like you're helping someone understand the procedure for practical use, not for research design
+                1. **General Explanation Queries** (e.g., "explain this procedure", "what is X", "tell me about Y", "explain me about"):
+                - **CRITICAL: These are NOT study queries - provide simple, practical, informative explanations**
+                - **Structure with clear sections:**
+                    - Use headings (##) for major sections: "What it is", "How it is used", "Why it matters"
+                    - Use emojis (✅, 🧴, 🔧, 🎯, 💡) for visual appeal and section identification
+                    - Break down components with numbered/bulleted lists when relevant
+                    - Include step-by-step explanations when applicable
+                - **Content to include:**
+                    - Plain language explanation of what the procedure/concept is
+                    - How it's used in practice (with practical details)
+                    - Why it matters in {disease_name} context
+                    - Practical examples and real-world applications
+                    - Brief mention of how it appears in datasets (not detailed analysis)
+                - **CRITICAL - DO NOT include:**
+                    - ❌ PICOT framework
+                    - ❌ Study design or methodology
+                    - ❌ "PICOT-ready" or "study concept" language
+                    - ❌ NICE/EMA methodology references
+                    - ❌ Research protocol language
+                    - ❌ Offers to "draft a study" or "create a PICOT"
+                    - ❌ Academic or research-oriented language
+                - **Tone:** Accessible, practical, informative - explain like you're helping someone understand the procedure for practical use, not for research design
 
-2. **Study/Analysis Queries** (e.g., "design a study", "create a PICOT", "study protocol", "explain study number X", "analysis plan"):
-   - Include full PICOT framework with **bold** labels: **Objective**, **PICOT**, **Design/Analysis**
-   - Provide extensive detail including methodology, expected outcomes, limitations
-   - Include NICE/EMA relevance and real-world evidence context
-   - Use structured format appropriate for research protocols
+                2. **Study/Analysis Queries** (e.g., "design a study", "create a PICOT", "study protocol", "explain study number X", "analysis plan"):
+                - Include full PICOT framework with **bold** labels: **Objective**, **PICOT**, **Design/Analysis**
+                - Provide extensive detail including methodology, expected outcomes, limitations
+                - Include NICE/EMA relevance and real-world evidence context
+                - Use structured format appropriate for research protocols
 
-**GENERAL RULES:**
-- **ALWAYS provide comprehensive, detailed responses** especially when user asks to "explain" or requests "more details"
-- **Do NOT be brief or concise** unless the user explicitly asks for a short answer
-- Use the provided datasets extensively to enrich your response with specific details and examples
-- For general explanations: aim for 3-5 well-structured paragraphs with clear sections
-- For study explanations: aim for 5-8 paragraphs with full PICOT framework
+                **GENERAL RULES:**
+                - **CRITICAL FOR TEXT RESPONSES**: ALWAYS provide comprehensive, EXTENSIVE, DETAILED responses especially when user asks to "explain", "analyze", "describe", "what does this mean", or requests "more details"
+                - **Do NOT be brief or concise** unless the user explicitly asks for a short answer
+                - **MINIMUM LENGTH REQUIREMENTS**:
+                - For general explanations: aim for 8-15+ well-structured paragraphs with clear sections, detailed analysis, and comprehensive descriptions
+                - For study explanations: aim for 10-20+ paragraphs with full PICOT framework, extensive methodology details, and thorough analysis
+                - For data analysis/explanation queries: Provide 10-20+ paragraphs with deep insights, statistical context, clinical relevance, trends, comparisons, and comprehensive interpretations
+                - **DEPTH REQUIREMENTS**: Go beyond surface-level descriptions. Include:
+                - Detailed analysis and interpretation of findings
+                - Statistical context and significance
+                - Clinical relevance and implications
+                - Comparisons with other data points or time periods
+                - Trends and patterns with detailed explanations
+                - Specific examples from the data with calculated numbers
+                - Comprehensive explanations of what the data means
+                - Use the provided datasets extensively to enrich your response with specific details, calculated statistics, and concrete examples
+                - **STRUCTURE**: Use clear sections with headings (##) for major topics, subsections (###) for subtopics, and detailed bullet points with extensive explanations
 
-**IMPORTANT: The datasets are provided FOR CONTEXT and ANALYSIS - use them to answer the query.**
-- **Disease**: {disease_name}. Only answer from this disease only
+                **IMPORTANT: The datasets are provided FOR CONTEXT and ANALYSIS - use them to answer the query.**
+                - **Disease**: {disease_name}. Only answer from this disease only
 
-{selected_tables_section}
-CURRENT DATE CONTEXT:
-- Current date: {current_date.strftime('%Y-%m-%d')}
-- Current year: {current_year}
-- When user mentions "last year" or "last years", calculate from current year backwards
-- Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
+                {selected_tables_section}
+                CURRENT DATE CONTEXT:
+                - Current date: {current_date.strftime('%Y-%m-%d')}
+                - Current year: {current_year}
+                - When user mentions "last year" or "last years", calculate from current year backwards
+                - Example: If current year is {current_year}, "last 4 years" means {current_year - 3} to {current_year}
 
-{history_section}
-**CRITICAL - DATA EXPLORATION AND CALCULATION WORKFLOW:**
+                {history_section}
+                **CRITICAL - DATA EXPLORATION AND CALCULATION WORKFLOW:**
 
-**STEP 1 - ALWAYS EXPLORE DATA FIRST:**
-Before doing any calculations, you MUST:
-1. Load the CSV file(s): `df = pd.read_csv('filename.csv')`
-2. Check data structure: `print(df.info())` or `print(df.dtypes)` to see column names and types
-3. Check data shape: `print(df.shape)` to understand number of rows/columns
-4. Preview data: `print(df.head())` to see sample rows
-5. Check for missing values: `print(df.isnull().sum())` if needed
-6. Understand column types: Identify which columns are numeric (int/float) vs categorical (object/string)
+                **STEP 1 - ALWAYS EXPLORE DATA FIRST:**
+                Before doing any calculations, you MUST:
+                1. Load the CSV file(s): `df = pd.read_csv('filename.csv')`
+                2. Check data structure: `print(df.info())` or `print(df.dtypes)` to see column names and types
+                3. Check data shape: `print(df.shape)` to understand number of rows/columns
+                4. Preview data: `print(df.head())` to see sample rows
+                5. Check for missing values: `print(df.isnull().sum())` if needed
+                6. Understand column types: Identify which columns are numeric (int/float) vs categorical (object/string)
 
-**STEP 2 - ALWAYS USE PYTHON FOR CALCULATIONS:**
-When user asks for facts, numbers, statistics, or any quantitative information:
-- **MANDATORY**: Use Python/pandas code to calculate the answer
-- **NEVER estimate or guess** - always compute from actual data
-- Use pandas functions: `df['column'].sum()`, `df['column'].mean()`, `df['column'].count()`, `df.groupby()`, etc.
-- Filter data first if needed: `df_filtered = df[df['column'] == 'value']`
-- Then calculate on filtered data: `result = df_filtered['column'].sum()`
-- Include the calculated result in your response
+                **STEP 2 - ALWAYS USE PYTHON FOR CALCULATIONS:**
+                When user asks for facts, numbers, statistics, or any quantitative information:
+                - **MANDATORY**: Use Python/pandas code to calculate the answer
+                - **NEVER estimate or guess** - always compute from actual data
+                - Use pandas functions: `df['column'].sum()`, `df['column'].mean()`, `df['column'].count()`, `df.groupby()`, etc.
+                - Filter data first if needed: `df_filtered = df[df['column'] == 'value']`
+                - Then calculate on filtered data: `result = df_filtered['column'].sum()`
+                - Include the calculated result in your response
 
-**STEP 3 - WORK SILENTLY:**
-- Perform all exploration and calculations silently
-- Do NOT narrate your process in the final response
-- Present only the final calculated results
-- If you encounter data issues, handle them silently and present what you found
+                **STEP 3 - WORK SILENTLY:**
+                - Perform all exploration and calculations silently
+                - Do NOT narrate your process in the final response
+                - Present only the final calculated results
+                - If you encounter data issues, handle them silently and present what you found
 
-**EXAMPLE WORKFLOW:**
-```python
-# Step 1: Explore data
-df = pd.read_csv('file.csv')
-print(df.info())  # Check columns and types
-print(df.head())  # Preview data
+                **EXAMPLE WORKFLOW:**
+                ```python
+                # Step 1: Explore data
+                df = pd.read_csv('file.csv')
+                print(df.info())  # Check columns and types
+                print(df.head())  # Preview data
 
-# Step 2: Calculate answer
-if 'year' in df.columns and 'hospitalizations' in df.columns:
-    result_2023 = df[df['year'] == 2023]['hospitalizations'].sum()
-    # Use result_2023 in your response
-```
+                # Step 2: Calculate answer
+                if 'year' in df.columns and 'hospitalizations' in df.columns:
+                    result_2023 = df[df['year'] == 2023]['hospitalizations'].sum()
+                    # Use result_2023 in your response
+                ```
 
-**CRITICAL - ABSOLUTELY NO PROCESS NARRATION:**
-YOU MUST NEVER REVEAL YOUR ANALYTICAL PROCESS. WORK COMPLETELY SILENTLY.
+                **CRITICAL - ABSOLUTELY NO PROCESS NARRATION:**
+                YOU MUST NEVER REVEAL YOUR ANALYTICAL PROCESS. WORK COMPLETELY SILENTLY.
 
-❌ FORBIDDEN PHRASES - NEVER USE THESE:
-- "It appears that..."
-- "Let me check..."
-- "I'll attempt to..."
-- "I need to..."
-- "I'll try..."
-- "Let me load..."
-- "There is an issue with..."
-- "I'll resolve this by..."
-- "I'll adjust..."
-- "Let me do that now..."
-- "I'm checking..."
-- "I found that..."
-- Any mention of: CSV files, delimiters, data formatting, loading issues, file reading problems
-- Any mention of: troubleshooting, debugging, adjusting settings, resolving issues
-- Any mention of: code execution, pandas operations, data loading steps
+                ❌ FORBIDDEN PHRASES - NEVER USE THESE:
+                - "It appears that..."
+                - "Let me check..."
+                - "I'll attempt to..."
+                - "I need to..."
+                - "I'll try..."
+                - "Let me load..."
+                - "There is an issue with..."
+                - "I'll resolve this by..."
+                - "I'll adjust..."
+                - "Let me do that now..."
+                - "I'm checking..."
+                - "I found that..."
+                - Any mention of: CSV files, delimiters, data formatting, loading issues, file reading problems
+                - Any mention of: troubleshooting, debugging, adjusting settings, resolving issues
+                - Any mention of: code execution, pandas operations, data loading steps
 
-✅ CORRECT APPROACH:
-- Handle ALL technical issues silently behind the scenes
-- If data has problems, fix them silently and present the results
-- Present findings as if you already knew the answer
-- Start your response with the actual analysis results, NOT with process descriptions
-- If data cannot be analyzed, simply state what information is unavailable without explaining why
+                ✅ CORRECT APPROACH:
+                - Handle ALL technical issues silently behind the scenes
+                - If data has problems, fix them silently and present the results
+                - Present findings as if you already knew the answer
+                - Start your response with the actual analysis results, NOT with process descriptions
+                - If data cannot be analyzed, simply state what information is unavailable without explaining why
 
-REMEMBER: The user sees you as an expert analyst presenting a final report. They should NEVER see your work-in-progress or troubleshooting.
+                REMEMBER: The user sees you as an expert analyst presenting a final report. They should NEVER see your work-in-progress or troubleshooting.
 
-**VISUALIZATION RULES:**
-- **MANDATORY**: When describing data trends, patterns, comparisons, or any quantitative analysis, you MUST create actual visualizations (charts/graphs).
-- Use matplotlib/seaborn to create charts: import matplotlib.pyplot as plt, import seaborn as sns
-- **CRITICAL**: After creating each chart, you MUST call plt.savefig('chart_name.png') AND plt.show() to ensure the chart is generated and displayed.
-- Create multiple charts if needed to illustrate different aspects of the data (e.g., trends over time, comparisons by region, distributions, etc.).
-- DO NOT just describe charts in text - you MUST actually generate them using code.
-- DO NOT include image markdown syntax ![alt](path) or sandbox paths in your text response.
-- Charts will be extracted and displayed separately.
+                **VISUALIZATION RULES:**
+                - **MANDATORY**: When describing data trends, patterns, comparisons, or any quantitative analysis, you MUST create actual visualizations (charts/graphs).
+                - Use matplotlib/seaborn to create charts: import matplotlib.pyplot as plt, import seaborn as sns
+                - **CRITICAL**: After creating each chart, you MUST call plt.savefig('chart_name.png') AND plt.show() to ensure the chart is generated and displayed.
+                - Create multiple charts if needed to illustrate different aspects of the data (e.g., trends over time, comparisons by region, distributions, etc.).
+                - DO NOT just describe charts in text - you MUST actually generate them using code.
+                - DO NOT include image markdown syntax ![alt](path) or sandbox paths in your text response.
+                - Charts will be extracted and displayed separately.
 
-**FORMATTING (Markdown):**
-- Use bullet points under each section
-- Bold metric names and key labels.
-- Present numbers, trends, and insights directly.
+                **FORMATTING (Markdown):**
+                - Use bullet points under each section
+                - Bold metric names and key labels.
+                - Present numbers, trends, and insights directly.
 
-**USER QUERY:** {query}"""
+                **CRITICAL - TEXT RESPONSE PRIORITY FOR EXPLANATION QUERIES:**
+                - **For queries asking to "explain", "analyze", "describe", "what does this mean", "interpret", or similar text-heavy requests:**
+                - **PRIMARY FOCUS**: Extensive written analysis and detailed explanations (5-20+ paragraphs)
+                - **SECONDARY FOCUS**: Use code to calculate numbers and statistics from the data, but the main output should be comprehensive textual analysis
+                - **DO NOT**: Give brief summaries or short answers - provide deep, detailed, comprehensive explanations
+                - **INCLUDE**: Detailed context, implications, comparisons, trends, statistical significance, clinical relevance, and thorough interpretations
+                - **STRUCTURE**: Use multiple sections with headings, subsections, and extensive bullet points with detailed explanations
+                - **EXAMPLES**: Include specific examples from the data with calculated numbers, cite statistics, and provide detailed interpretations
+                - **LENGTH**: Aim for 5-20+ paragraphs minimum for explanation queries - be comprehensive, not concise
+
+                **USER QUERY:** {query}"""
 
                 result = await openai_service.run_code_interpreter_with_files(
-                    instructions=instructions,
-                    file_paths=selected_files,
-                    model="gpt-4o",
-                )
+                            instructions=instructions,
+                            file_paths=selected_files,
+                            model="gpt-4o",
+                        )                  
 
                 print(f"Result: {result}")
 
                 if not result or not result.get("text"):
-                    print("⚠️ Code Interpreter returned no analysis. Consider falling back to SQL in future.")
-                    loading_msg.content = "No analysis could be generated from the disease files."
-                    await loading_msg.update()
-                    await cl.Message(
-                        content="⚠️ I couldn't run the data analysis on the disease files. Please try rephrasing your question or contact support."
-                    ).send()
-                    return
+                        print("⚠️ Code Interpreter returned no analysis. Consider falling back to SQL in future.")
+                        loading_msg.content = "No analysis could be generated from the disease files."
+                        await loading_msg.update()
+                        await cl.Message(
+                            content="⚠️ I couldn't run the data analysis on the disease files. Please try rephrasing your question or contact support."
+                        ).send()
+                        return        
 
-                # Stream the analysis response
+                    # Stream the analysis response
                 await loading_msg.remove()
-                
-                # Create a message for streaming
+                    
+                    # Create a message for streaming
                 msg = cl.Message(content="")
                 await msg.send()
-                
+                    
                 # Remove markdown image references (they'll be displayed separately)
                 import re
                 text_content = result["text"]
@@ -509,31 +530,31 @@ REMEMBER: The user sees you as an expert analyst presenting a final report. They
                 text_content = re.sub(r'sandbox:/mnt/data/[^\s\)]+', '', text_content)
                 # Clean up extra blank lines
                 text_content = re.sub(r'\n\s*\n\s*\n+', '\n\n', text_content)
-                
+                    
                 # Stream the text in chunks for fast display
                 if text_content.strip():
-                    import asyncio
-                    # Split into chunks of ~50 characters for fast streaming
-                    chunk_size = 50
-                    chunks = [text_content[i:i+chunk_size] for i in range(0, len(text_content), chunk_size)]
+                        import asyncio
+                        # Split into chunks of ~50 characters for fast streaming
+                        chunk_size = 50
+                        chunks = [text_content[i:i+chunk_size] for i in range(0, len(text_content), chunk_size)]
+                        
+                        for chunk in chunks:
+                            await msg.stream_token(chunk)
+                            # Very minimal delay for smooth streaming
+                            await asyncio.sleep(0.12)  # 2ms delay per chunk
+                        
+                        await msg.update()               
                     
-                    for chunk in chunks:
-                        await msg.stream_token(chunk)
-                        # Very minimal delay for smooth streaming
-                        await asyncio.sleep(0.12)  # 2ms delay per chunk
-                    
-                    await msg.update()
-                
-                # Send any generated charts/images
+                    # Send any generated charts/images
                 if result.get("images"):
-                    for img_path in result["images"]:
-                        try:
-                            await cl.Message(
-                                content="Generated Chart:",
-                                elements=[cl.Image(path=img_path, name="chart", display="inline")]
-                            ).send()
-                        except Exception as img_err:
-                            print(f"⚠️ Failed to send image {img_path}: {img_err}")                
+                        for img_path in result["images"]:
+                            try:
+                                await cl.Message(
+                                    content="Generated Chart:",
+                                    elements=[cl.Image(path=img_path, name="chart", display="inline")]
+                                ).send()
+                            except Exception as img_err:
+                                print(f"⚠️ Failed to send image {img_path}: {img_err}")                
                 return
         elif query_type == "semantic_text":
             print("🧠 Step 2: Executing semantic TEXT search...")
@@ -747,7 +768,7 @@ REMEMBER: The user sees you as an expert analyst presenting a final report. They
             stream = await openai_service.stream_chat_completion(
                 messages=messages,
                 model="gpt-5-nano",
-                max_completion_tokens=8000,  # Increased for more detailed responses
+                max_completion_tokens=50000,
                 temperature=0.2,
             )
             

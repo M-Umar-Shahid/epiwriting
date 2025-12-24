@@ -137,8 +137,11 @@ CONVERSATION HISTORY:
 IMPORTANT: Use the conversation history to understand the context of the current query.
 - If the current query is a follow-up (e.g., "yes please", "show me", "more details"), 
   interpret it based on the previous conversation context.
+- **CRITICAL - WELCOME MESSAGE RESPONSES**: If the previous message was the welcome message asking "Deseja que eu mostre alguns exemplos de análises que podemos fazer juntos?" (or similar in English: "Would you like me to show you some examples of analyses?"), 
+  and the current query is an affirmative response like "yes", "yes please", "go ahead", "sure", "ok", "okay", "sim", "claro", "pode ser", or any similar affirmative response,
+  then this MUST be classified as "semantic_text" because the user is accepting the offer to see study examples/analyses.
 - If the previous message was asking for examples or offering to show something, 
-  a response like "yes please" should be treated as accepting that offer, not as a generic SQL query.
+  a response like "yes please" should be treated as accepting that offer, which means requesting studies/examples → use "semantic_text".
 - Consider the intent from the conversation flow, not just the literal words of the current query.
 - However, if the current query is standalone and clear, use it directly without relying heavily on history.
 
@@ -205,37 +208,47 @@ CRITICAL TABLE SELECTION RULES:
 
 QUERY TYPE RULES - CRITICAL:
 
-Use "sql" when:
-- The user wants to DISPLAY records (raw data rows)
-- The user wants to get single or multiple charts or images in any case use sql
-- The user wants to get a analysis or research in any case use sql
-- The user wants to ANALYZE the data or get insights from the data
-- The user wants CALCULATIONS: "count", "total", "sum", "average", "avg", "number of", "how many"
-- The user wants FILTERING: by state, year, month, region, etc.
-- The user wants AGGREGATIONS: statistics, totals, averages, counts
-- Examples: "show me records", "record count", "average hospitalization", "number of patients", "total deaths", "sum of readmissions", "records from São Paulo", "data from 2020"
+410**DEFAULT: Use "sql" (Code Interpreter) for ALL queries EXCEPT pure study/study explanation queries listed below.**
 
-Use "semantic_text" when:
-- The user asks for: "studies", "research", "case studies", "case study", "study", "studies regarding", "research on"
-- The user wants: explanations, summaries, conceptual details, comparisons, insights, analysis
-- The user wants to UNDERSTAND or LEARN about something (not just get raw data)
-- The user asks questions like: "what are the studies", "give me studies", "show me research", "tell me about"
-- The LLM must read text content from the DB to generate an answer
-- Examples: "can you give me the studies regarding outpatients", "show me case studies", "what research exists", "studies on hospitalizations", "run with study number 4"
+Use "semantic_text" ONLY when:
+- The query is PURELY asking to LIST/RETRIEVE studies: "studies", "show me studies", "give me studies", "what are the studies", "list studies"
+- The query is PURELY asking to EXPLAIN a specific study: "explain study", "explain study number X", "what is study X", "tell me about study X", "describe study X"
+- The query does NOT ask for analysis, insights, calculations, or data processing
+- The query is ONLY about retrieving or explaining study text content
+- **CRITICAL - WELCOME MESSAGE RESPONSES**: If the conversation history shows the welcome message asking for examples, and the current query is an affirmative response ("yes", "yes please", "go ahead", "sure", "ok", "okay", "sim", "claro", "pode ser", or similar), then use "semantic_text" because the user is accepting the offer to see study examples.
 
-IMPORTANT: Even if a table name is mentioned (e.g., "studies regarding outpatients"), if the query asks for "studies" or "research", it MUST use "semantic_text", NOT "sql".
+Use "sql" (Code Interpreter) for:
+- ALL data analysis, insights, calculations, aggregations, filtering, visualizations
+- ALL queries that need CSV data processing
+- Queries asking for: records, data, charts, graphs, counts, totals, averages, statistics
+- Queries asking to: analyze, calculate, compare, visualize, show, display
+- Queries about: insights, trends, patterns, comparisons, distributions
+- Examples: "show me records", "analyze the data", "insights of studies", "analyze studies", "study insights", "create a chart", "number of patients", "total deaths", "explain the data", "analyze hospitalization data", "insights from studies", "study analysis"
+
+CRITICAL RULES:
+1. If query contains words like "analyze", "insights", "calculate", "compare", "trends", "patterns", "data", "chart", "graph" → ALWAYS use "sql" (even if it mentions "studies")
+2. If query asks for "insights of studies" or "analyze studies" → use "sql" (needs Code Interpreter)
+3. Only use "semantic_text" for pure retrieval/explanation: "studies", "explain study X", "what are the studies"
+4. **Affirmative responses to welcome message asking for examples** → use "semantic_text" (user wants to see study examples)
+5. When in doubt, default to "sql" (Code Interpreter)
 
 EXAMPLES:
-- "can you give me the studies regarding outpatients" → semantic_text (asks for studies)
-- "show me case studies" → semantic_text (asks for case studies)
-- "studies on hospitalizations" → semantic_text (asks for studies)
-- "research on outpatients" → semantic_text (asks for research)
-- "give me records from outpatients" → sql (asks for records)
-- "show me outpatients data" → sql (asks for data/records)
-- "number of outpatients" → sql (asks for count/aggregation)
-- "count of outpatients in São Paulo" → sql (asks for count with filter)
-- "what are the studies" → semantic_text (asks for studies)
-- "tell me about outpatients" → semantic_text (asks for explanation/understanding)
+- "yes" (after welcome message asking for examples) → semantic_text (accepting offer to see study examples)
+- "yes please" (after welcome message) → semantic_text (accepting offer to see study examples)
+- "go ahead" (after welcome message) → semantic_text (accepting offer to see study examples)
+- "sim" (after welcome message) → semantic_text (accepting offer to see study examples)
+- "explain study number 4" → semantic_text (pure study explanation)
+- "what is study 1 about" → semantic_text (pure study explanation)
+- "show me studies" → semantic_text (pure study retrieval)
+- "what are the studies" → semantic_text (pure study retrieval)
+- "give me studies" → semantic_text (pure study retrieval)
+- "insights of studies" → sql (asks for insights, needs Code Interpreter)
+- "analyze studies" → sql (asks for analysis, needs Code Interpreter)
+- "analyze the hospitalization data" → sql (needs Code Interpreter)
+- "explain the data" → sql (needs Code Interpreter)
+- "create a chart from the data" → sql (needs Code Interpreter)
+- "show me records" → sql (needs Code Interpreter)
+- "number of patients" → sql (needs Code Interpreter)
 
 2. Whether the user intends or requires a visualization.
    A visualization is needed when:
